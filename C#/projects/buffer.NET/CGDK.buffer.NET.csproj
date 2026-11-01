@@ -7,7 +7,7 @@
     <Nullable>enable</Nullable>
     <Platforms>AnyCPU;x64</Platforms>
     <PlatformTarget>AnyCPU</PlatformTarget>
-    <BaseOutputPath>..\..\dll\NET\$(PlatformName)\$(ConfigurationName)</BaseOutputPath>
+    <BaseOutputPath Condition="'$(UseArtifactsOutput)' != 'true'">..\..\dll\NET\$(PlatformName)\$(ConfigurationName)</BaseOutputPath>
 	<Authors>sangduck</Authors>
     <AssemblyName>CGDK.buffer</AssemblyName>
 	<VersionPrefix>3.2.1.1</VersionPrefix>
@@ -53,7 +53,7 @@
     <WarningLevel>9999</WarningLevel>
   </PropertyGroup>
 
-  <Target Name="PostBuild" AfterTargets="PostBuildEvent">
+  <Target Name="PostBuild" AfterTargets="PostBuildEvent" Condition="'$(CGDKSkipPostBuildCopy)' != 'true'">
     <Exec Command="xcopy &quot;$(TargetPath)&quot; &quot;..\..\dll\&quot; /y&#xD;&#xA;xcopy &quot;$(TargetDir)$(TargetName).pdb&quot; &quot;..\..\dll\&quot; /y" />
   </Target>
 

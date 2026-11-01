@@ -1,12 +1,12 @@
 ﻿#include "pch.h"
 #include "flatbuffers/flatbuffers.h"
-#include "flatbuffers/messages_test_1_generated.h"
-#include "flatbuffers/messages_test_2_generated.h"
-#include "flatbuffers/messages_test_3_generated.h"
-#include "flatbuffers/messages_test_4_generated.h"
-#include "flatbuffers/messages_test_5_generated.h"
-#include "flatbuffers/messages_test_6_generated.h"
-#include "flatbuffers/messages_test_7_generated.h"
+#include <flatbuffers/messages_test_1_generated.h>
+#include <flatbuffers/messages_test_2_generated.h>
+#include <flatbuffers/messages_test_3_generated.h>
+#include <flatbuffers/messages_test_4_generated.h>
+#include <flatbuffers/messages_test_5_generated.h>
+#include <flatbuffers/messages_test_6_generated.h>
+#include <flatbuffers/messages_test_7_generated.h>
 
 namespace flatbuffers
 {

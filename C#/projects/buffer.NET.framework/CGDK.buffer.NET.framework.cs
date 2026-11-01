@@ -142,6 +142,27 @@ namespace CGDK
 	/// </summary>
 	public struct buffer
 	{
+        private static void ValidateRange(byte[] data, int offset, int count)
+        {
+            if (data == null) throw new ArgumentNullException(nameof(data));
+            if (offset < 0 || count < 0 || offset > data.Length || count > data.Length - offset)
+                throw new IndexOutOfRangeException("offset or count is out of range");
+        }
+
+        private void ValidateState()
+        {
+            ValidateRange(this.m_buffer, this.m_offset, this.m_count);
+        }
+
+        private void ValidateAppend(int size)
+        {
+            var data = this.m_buffer;
+            if (data == null) throw new ArgumentNullException("buffer");
+            ValidateRange(data, this.m_offset, this.m_count);
+            if (size < 0 || size > data.Length - this.m_offset - this.m_count)
+                throw new OverflowException("buffer size overflow");
+        }
+
 		// ----------------------------------------------------------------
 		//
 		// Constructor/Destruction
@@ -156,19 +177,22 @@ namespace CGDK
 		/// <param name="_count">크기(bytes)</param>
 		public buffer(in byte[] _buffer, in int _offset = 0, in int _count = 0)
 		{
+            ValidateRange(_buffer, _offset, _count);
 			// check)
-			Debug.Assert((_buffer == null) || (_buffer.Length >= (_offset + _count)));
 
 			// check)
 			if ((_buffer == null) || (_buffer.Length < (_offset + _count)))
 				throw new System.IndexOutOfRangeException("offset or count is out of range");
 
+			Debug.Assert((_buffer == null) || (_buffer.Length >= (_offset + _count)));
+
 			// check)
-			Debug.Assert((_buffer != null) || (_offset == 0 && _count == 0));
 
 			// check)
 			if ((_buffer == null) && (_offset != 0 || _count != 0))
 				throw new System.IndexOutOfRangeException("invaild parameter");
+
+			Debug.Assert((_buffer != null) || (_offset == 0 && _count == 0));
 
 			// 1) initialize value
 			this.m_buffer = _buffer;
@@ -181,19 +205,22 @@ namespace CGDK
 		/// <param name="_buffer">원본 버퍼</param>
 		public buffer(in buffer _buffer)
 		{
+            ValidateRange(_buffer.m_buffer, _buffer.m_offset, _buffer.m_count);
 			// check)
-			Debug.Assert((_buffer.m_buffer == null) || (_buffer.m_buffer.Length >= (_buffer.m_offset + _buffer.m_count)));
 
 			// check)
 			if ((_buffer.m_buffer == null) || (_buffer.m_buffer.Length < (_buffer.m_offset + _buffer.m_count)))
 				throw new System.IndexOutOfRangeException("offset or count is out of range");
 
+			Debug.Assert((_buffer.m_buffer == null) || (_buffer.m_buffer.Length >= (_buffer.m_offset + _buffer.m_count)));
+
 			// check)
-			Debug.Assert((_buffer.m_buffer != null) || (_buffer.m_offset == 0 && _buffer.m_count == 0));
 
 			// check)
 			if ((_buffer.m_buffer == null) && (_buffer.m_offset != 0 || _buffer.m_count != 0))
 				throw new System.IndexOutOfRangeException("invaild parameter");
+
+			Debug.Assert((_buffer.m_buffer != null) || (_buffer.m_offset == 0 && _buffer.m_count == 0));
 
 			// 1) initialize value
 			this.m_buffer = _buffer.m_buffer;
@@ -230,11 +257,12 @@ namespace CGDK
 				return new buffer();
 
 			// check)
-			Debug.Assert(this.m_buffer.Length >= (this.m_offset + this.m_count));
 
 			// check)
 			if ((this.m_buffer.Length < (this.m_offset + this.m_count)))
 				throw new System.IndexOutOfRangeException("offset or count is out of range");
+
+			Debug.Assert(this.m_buffer.Length >= (this.m_offset + this.m_count));
 
 			// 1) get capacity
 			var temp_capacity = this.m_buffer.Length;
@@ -271,12 +299,14 @@ namespace CGDK
 		/// <exception cref="CGDK.Exception.Serialize"></exception>
 		public void			SetBuffer(byte[] _buffer, in int _offset, in int _length)
 		{
+            ValidateRange(_buffer, _offset, _length);
 			// check) _offset+_length가 _buffer의 크기보다 크면 안됀다.
-			Debug.Assert((_offset+_length) <= _buffer.Length);
 
 			// check) _offset이나 _length의 길이가 _buffer의 크기를 초과할 경우 Exception을 던진다.
 			if ((_offset+_length) > _buffer.Length)
 				throw new CGDK.Exception.Serialize(_offset, "[CGDK.buffer] buffer size is short");
+
+			Debug.Assert((_offset+_length) <= _buffer.Length);
 
 			// 1) 값을 적용
 			this.m_buffer = _buffer;
@@ -293,12 +323,14 @@ namespace CGDK
 		/// <exception cref="CGDK.Exception.Serialize"></exception>
 		public void			SetBuffer(byte[] _buffer, in int _offset)
 		{
+            if (_buffer == null || _offset < 0 || _offset > _buffer.Length) throw new IndexOutOfRangeException("offset is out of range");
 			// check) _offset+_length가 _buffer의 크기보다 크면 안됀다.
-			Debug.Assert(_offset <= _buffer.Length);
 
 			// check) _offset이나 _length의 길이가 _buffer의 크기를 초과할 경우 Exception을 던진다.
 			if (_offset>_buffer.Length)
 				throw new CGDK.Exception.Serialize(_offset, "[CGDK.buffer] buffer size is short");
+
+			Debug.Assert(_offset <= _buffer.Length);
 
 			// 1) 값을 적용한다.
 			this.m_buffer = _buffer;
@@ -444,11 +476,12 @@ namespace CGDK
 				throw new System.NullReferenceException("buffer is not allocated");
 
 			// check) 
-			Debug.Assert((_offset.amount >= 0) ? (_offset.amount <= _lhs.Count) : (-_offset.amount <= _lhs.Offset));
 
 			// check)
 			if((_offset.amount >= 0) ? (_offset.amount > _lhs.Count) : (-_offset.amount > _lhs.Offset))
 				throw new System.IndexOutOfRangeException("buffer overflow");
+
+			Debug.Assert((_offset.amount >= 0) ? (_offset.amount <= _lhs.Count) : (-_offset.amount <= _lhs.Offset));
 
 			// 1) create
 			return new buffer(_lhs.Array, _lhs.Offset + _offset.amount, _lhs.Count - _offset.amount);
@@ -499,11 +532,12 @@ namespace CGDK
 				throw new System.NullReferenceException("buffer is not allocated");
 
 			// check) 
-			Debug.Assert((_offset.amount >= 0) ? (-_offset.amount <= _lhs.Offset) : (-_offset.amount <= _lhs.Count) );
 
 			// check)
 			if((_offset.amount >= 0) ? (-_offset.amount > _lhs.Offset) : (-_offset.amount > _lhs.Count))
 				throw new System.IndexOutOfRangeException("buffer overflow");
+
+			Debug.Assert((_offset.amount >= 0) ? (-_offset.amount <= _lhs.Offset) : (-_offset.amount <= _lhs.Count) );
 
 			// 1) create
 			return new buffer(_lhs.Array, _lhs.Offset - _offset.amount, _lhs.Count + _offset.amount);
@@ -540,11 +574,12 @@ namespace CGDK
 				throw new System.NullReferenceException("buffer is not allocated");
 
 			// check) 
-			Debug.Assert((_size.amount >= 0) ? (_lhs.Offset + _lhs.Count + _size.amount <= _lhs.Capacity) : (-_size.amount <= _lhs.Count));
 
 			// check)
 			if ((_size.amount > 0) ? (_lhs.Offset + _lhs.Count + _size.amount > _lhs.Capacity) : (-_size.amount > _lhs.Count))
 				throw new System.IndexOutOfRangeException("buffer overflow");
+
+			Debug.Assert((_size.amount >= 0) ? (_lhs.Offset + _lhs.Count + _size.amount <= _lhs.Capacity) : (-_size.amount <= _lhs.Count));
 
 			// 1) create
 			return new buffer(_lhs.Array, _lhs.Offset, _lhs.Count + _size.amount);
@@ -572,11 +607,12 @@ namespace CGDK
 				throw new System.NullReferenceException("buffer is not allocated");
 
 			// check) 
-			Debug.Assert((_size.amount >= 0) ? (_size.amount <= _lhs.Count) : (_lhs.Offset + _lhs.Count - _size.amount <= _lhs.Capacity));
 
 			// check)
 			if ((_size.amount >= 0) ? (_size.amount > _lhs.Count) : (_lhs.Offset + _lhs.Count - _size.amount > _lhs.Capacity))
 				throw new System.IndexOutOfRangeException("buffer overflow");
+
+			Debug.Assert((_size.amount >= 0) ? (_size.amount <= _lhs.Count) : (_lhs.Offset + _lhs.Count - _size.amount <= _lhs.Capacity));
 
 			// 1) create
 			return new buffer(_lhs.Array, _lhs.Offset, _lhs.Count - _size.amount);
@@ -604,11 +640,12 @@ namespace CGDK
 				throw new System.NullReferenceException("buffer is 'null'");
 
 			// check) 
-			Debug.Assert(_offset.amount >= 0 && (_offset.amount + _lhs.Count) <= _lhs.Capacity);
 
 			// check)
 			if (_offset.amount < 0 || (_offset.amount + _lhs.Count) > _lhs.Capacity)
 				throw new System.IndexOutOfRangeException("'offset' out of range");
+
+			Debug.Assert(_offset.amount >= 0 && (_offset.amount + _lhs.Count) <= _lhs.Capacity);
 
 			// 1) create 
 			return new buffer(_lhs.Array, _offset.amount, _offset.amount);
@@ -636,11 +673,12 @@ namespace CGDK
 				throw new System.NullReferenceException("buffer is 'null'");
 
 			// check) 
-			Debug.Assert(_count.amount >= 0 && (_lhs.Offset + _count.amount) <= _lhs.Capacity);
 
 			// check)
 			if (_count.amount < 0 || (_lhs.Offset + _count.amount) > _lhs.Capacity)
 				throw new System.IndexOutOfRangeException("'offset' out of range");
+
+			Debug.Assert(_count.amount >= 0 && (_lhs.Offset + _count.amount) <= _lhs.Capacity);
 
 			// 1) create 
 			return new buffer(_lhs.Array, _lhs.Offset, _count.amount);
@@ -668,11 +706,12 @@ namespace CGDK
 				throw new System.NullReferenceException("buffer is 'null'");
 
 			// check) 
-			Debug.Assert(_rhs.offset.amount >= 0 && _rhs.size.amount >= 0 && ((_rhs.offset.amount + _rhs.size.amount) <= _lhs.Capacity));
 
 			// check)
 			if (_rhs.offset.amount < 0 || _rhs.size.amount < 0 || (_rhs.offset.amount + _rhs.size.amount) > _lhs.Capacity)
 				throw new System.IndexOutOfRangeException("'offset' out of range");
+
+			Debug.Assert(_rhs.offset.amount >= 0 && _rhs.size.amount >= 0 && ((_rhs.offset.amount + _rhs.size.amount) <= _lhs.Capacity));
 
 			// 1) create 
 			return new buffer(_lhs.Array, _rhs.offset.amount, _rhs.size.amount);
@@ -689,11 +728,12 @@ namespace CGDK
 		public static implicit operator ArraySegment<byte>(in buffer _rhs)
 		{
 			// check) 
-			Debug.Assert(_rhs.Array != null);
 
 			// check)
 			if (_rhs.IsEmpty())
 				throw new System.NullReferenceException("buffer is 'null'");
+
+			Debug.Assert(_rhs.Array != null);
 
 			// 1) create 
 			return new ArraySegment<byte>(_rhs.Array, _rhs.Offset, _rhs.Count);
@@ -724,18 +764,20 @@ namespace CGDK
 		public void AppendSkip(in int _amount)
 		{
 			// check) 
-			Debug.Assert(this.m_buffer != null);
 
 			// check)
 			if (this.IsEmpty())
 				throw new System.NullReferenceException("buffer is 'null'");
 
+			Debug.Assert(this.m_buffer != null);
+
 			// check) 
-			Debug.Assert((this.m_buffer.Length - this.m_offset - this.m_count) >= _amount);
 
 			// check)
 			if ((this.m_buffer.Length - this.m_offset - this.m_count) < _amount)
 				throw new System.IndexOutOfRangeException("offset' out of range");
+
+			Debug.Assert((this.m_buffer.Length - this.m_offset - this.m_count) >= _amount);
 
 			// 1) add size			
 			this.m_count += _amount;
@@ -782,6 +824,7 @@ namespace CGDK
 		/// <see cref="GetSizeOf{T}(in T)"/>
 		public unsafe void	Append<T>(in T _value)
 		{
+            ValidateAppend(GetSizeOf(_value));
 			//  [동작설명]
 			//
 			//  1. 먼저해당 Serializer를 얻어 온다.(이것은 처음에 생성해 static 변수에 저장해 놓고 계속 사용한다.
@@ -844,11 +887,12 @@ namespace CGDK
 				throw new System.NullReferenceException("buffer is 'null'");
 
 			// check) 
-			Debug.Assert(this.m_buffer != null && (this.m_buffer.Length - this.m_offset - this.m_count) >= _count);
 
 			// check)
 			if((this.m_buffer.Length - this.m_offset - this.m_count) < _count)
 				throw new System.IndexOutOfRangeException("offset' out of range");
+
+			Debug.Assert(this.m_buffer != null && (this.m_buffer.Length - this.m_offset - this.m_count) >= _count);
 
 			// 1) block copy
 			System.Buffer.BlockCopy(_buffer, _offset, this.m_buffer, this.m_offset + this.m_count, _count);
@@ -892,11 +936,12 @@ namespace CGDK
 			var string_length_bytes = temp_array.Length * sizeof(char);
 
 			// check) 버퍼의 크기가 충분한가 확인한다.
-			Debug.Assert((this.m_offset + this.m_count + string_length_bytes) <= this.m_buffer.Length);
 
 			// check)
-			if ((this.m_buffer.Length - this.m_offset - this.m_count) < temp_array.Length)
+			if ((this.m_buffer.Length - this.m_offset - this.m_count) < string_length_bytes)
 				throw new System.IndexOutOfRangeException("buffer overflow");
+
+			Debug.Assert((this.m_offset + this.m_count + string_length_bytes) <= this.m_buffer.Length);
 
 			// 2) [문자열]을 복사해 넣는다.
 			System.Buffer.BlockCopy(temp_array, 0, this.m_buffer, this.m_offset + this.m_count, string_length_bytes);
@@ -969,12 +1014,14 @@ namespace CGDK
 		/// <see cref="GetSizeOf{T}(in T)"/>
 		public unsafe void	Append<K, V>(in Dictionary<K, V> _value) where K : notnull
 		{
+            ValidateAppend(GetSizeOf(_value));
 			// check) 
-			Debug.Assert(this.m_buffer != null);
 
 			// check)
 			if (this.m_buffer == null)
 				throw new System.NullReferenceException("buffer is 'null'");
+
+			Debug.Assert(this.m_buffer != null);
 
 			fixed (byte* ptr = this.m_buffer)
 			{
@@ -1010,6 +1057,7 @@ namespace CGDK
 		/// <see cref="GetSizeOf{T}(in T)"/>
 		public unsafe void	Append<T>(in List<T> _value)
 		{
+            ValidateAppend(GetSizeOf(_value));
 			// 설명) 직렬화 함수
 			//
 			//       1. 먼저해당 Serializer를 얻어 온다.(이것은 처음에 생성해 static 변수에 저장해 놓고 계속 사용한다.
@@ -1025,11 +1073,12 @@ namespace CGDK
 			//       7. 직렬화 끝!
 
 			// check) 
-			Debug.Assert(this.m_buffer != null);
 
 			// check)
 			if(this.m_buffer == null)
 				throw new System.NullReferenceException("buffer is not allocated");
+
+			Debug.Assert(this.m_buffer != null);
 
 			fixed (byte* ptr = this.m_buffer)
 			{
@@ -1074,6 +1123,7 @@ namespace CGDK
 		/// <see cref="GetSizeOf{T}(in T)"/>
 		public unsafe T	Extract<T>()
 		{
+            ValidateState();
 			// 설명) 역직렬화 함수
 			// 
 			//  1. 먼저 해당 Serializer를 얻어 온다.(이것은 처음에 생성해 static 변수에 저장해 놓고 계속 사용한다.
@@ -1091,11 +1141,12 @@ namespace CGDK
 			//  8. 역직렬화 끝!
 
 			// check) 
-			Debug.Assert(this.m_buffer != null);
 
 			// check)
 			if(this.IsEmpty())
 				throw new System.NullReferenceException("buffer is not allocated");
+
+			Debug.Assert(this.m_buffer != null);
 
 			// 1) get count
 			var count = this.m_count;
@@ -1113,7 +1164,7 @@ namespace CGDK
 				this.m_count = count;
 
 				// check)
-				Debug.Assert(temp != null);
+				// Null is a valid serialized value.
 
 				// retrn) 
 				return temp;
@@ -1144,6 +1195,10 @@ namespace CGDK
 		/// <see cref="GetFront{T}(in int)"/>
 		public unsafe int	SetFront<T>(in T _object, in int _offset = 0)
 		{
+            ValidateState();
+            int writeSize = GetSizeOf(_object);
+            if (_offset < 0 || _offset > this.m_count || writeSize < 0 || writeSize > this.m_count - _offset)
+                throw new OverflowException("buffer size overflow");
 			// 설명) Poke함수
 			//
 			//  1. 버퍼 데이터의 크기에는 아무런 영향없이 특정 위치의 데이터를 써넣을 때 사용횐다.
@@ -1154,11 +1209,12 @@ namespace CGDK
 			//  5. 써넣는 데이터는 임의의 자료형도 모두 가능하지만 자료형 안정성(Type Safe)는 제공하지 않는다.
 
 			// check) 
-			Debug.Assert(this.m_buffer != null);
 
 			// check)
 			if (this.IsEmpty())
 				throw new System.NullReferenceException("buffer is 'null'");
+
+			Debug.Assert(this.m_buffer != null);
 
 			fixed (byte* ptr = this.m_buffer)
 			{
@@ -1186,6 +1242,8 @@ namespace CGDK
 		/// <see cref="SetFront{T}(in T, in int)"/>
 		public unsafe T	GetFront<T>(in int _offset = 0)
 		{
+            ValidateState();
+            if (_offset < 0 || _offset > this.m_count) throw new OverflowException("offset is out of range");
 			// 설명) Peek함수
 			//
 			//  1. 버퍼 데이터의 크기에는 아무런 영향없이 특정 위치의 데이터를 읽어 올 때  사용횐다.
@@ -1196,14 +1254,15 @@ namespace CGDK
 			//  5. 읽어내는 데이터는 임의의 자료형도 모두 가능하지만 자료형 안정성(Type Safe)는 제공하지 않는다.
 
 			// check) 
-			Debug.Assert(this.IsEmpty() == false);
 
 			// check)
 			if (this.IsEmpty())
 				throw new System.NullReferenceException("buffer is 'null'");
 
+			Debug.Assert(this.IsEmpty() == false);
+
 			// 1) get count
-			var count = this.m_count;
+			var count = this.m_count - _offset;
 
 			fixed (byte* ptr = this.m_buffer)
 			{
@@ -1227,6 +1286,8 @@ namespace CGDK
 		/// <see cref="SetFront{T}(in T, in int)"/>
 		public unsafe T GetFront<T>(ref Offset _offset)
 		{
+            ValidateState();
+            if (_offset.amount < 0 || _offset.amount > this.m_count) throw new OverflowException("offset is out of range");
 			// 설명) Peek함수
 			//
 			//  1. 버퍼 데이터의 크기에는 아무런 영향없이 특정 위치의 데이터를 읽어 올 때  사용횐다.
@@ -1237,14 +1298,15 @@ namespace CGDK
 			//  5. 읽어내는 데이터는 임의의 자료형도 모두 가능하지만 자료형 안정성(Type Safe)는 제공하지 않는다.
 
 			// check) 
-			Debug.Assert(this.IsEmpty() == false);
 
 			// check)
 			if (this.IsEmpty())
 				throw new System.NullReferenceException("buffer is 'null'");
 
+			Debug.Assert(this.IsEmpty() == false);
+
 			// 1) get count
-			var count = this.m_count;
+			var count = this.m_count - _offset.amount;
 
 			fixed (byte* ptr = this.m_buffer)
 			{
@@ -1255,7 +1317,7 @@ namespace CGDK
 				var temp = BufferSerializer.Get<T>.instance.ProcessExtract(ref ptr_now, ref count);
 
 				// 4) offset 값 updatek
-				_offset.amount = (int)(ptr_now - (long)ptr);
+				_offset.amount = (int)(ptr_now - (long)ptr) - this.m_offset;
 
 				// 5) return
 				return temp;
@@ -1366,6 +1428,7 @@ namespace CGDK
 		{
 			public unsafe void ProcessAppend(ref long _ptr, long _ptr_bound, T _object)
 			{
+                if (_ptr > _ptr_bound || sizeof(T) > _ptr_bound - _ptr) throw new OverflowException("buffer size overflow");
 				// 1) write
 				*(T*)_ptr = _object;
 
@@ -1374,6 +1437,7 @@ namespace CGDK
 			}
 			public unsafe T ProcessExtract(ref long _ptr, ref int _count)
 			{
+                if (_count < sizeof(T)) throw new OverflowException("buffer size is short");
 				// 1) read
 				var p = *(T*)_ptr;
 
@@ -1390,6 +1454,7 @@ namespace CGDK
 		{
 			public unsafe void ProcessAppend(ref long _ptr, long _ptr_bound, object _object)
 			{
+                if (_ptr > _ptr_bound || sizeof(T) > _ptr_bound - _ptr) throw new OverflowException("buffer size overflow");
 				// check)
 				Debug.Assert(_object != null);
 
@@ -1401,6 +1466,7 @@ namespace CGDK
 			}
 			public unsafe object ProcessExtract(ref long _ptr, ref int _count)
 			{
+                if (_count < sizeof(T)) throw new OverflowException("buffer size is short");
 				// 1) read
 				var p = *(T*)_ptr;
 
@@ -1554,7 +1620,7 @@ namespace CGDK
 						return;
 
 					// 3) 복사해 붙인다.
-					System.Buffer.MemoryCopy(buf_source, (void*)_ptr, _ptr_bound - _ptr, _object.Count); // NULL 포함 복사
+					System.Buffer.MemoryCopy(buf_source + _object.Offset, (void*)_ptr, _ptr_bound - _ptr, _object.Count); // NULL 포함 복사
 
 					// 4) [버퍼_길이]를 더해준다. (NULL문자열의 길이까지 포함한다.)
 					_ptr += _object.Count;
@@ -1565,17 +1631,14 @@ namespace CGDK
 				// Attention) buffer의 size는 int64이다.
 
 				// check) Buffer의 길이가 String 최소크기보다 작을 경우 Assert!
-				Debug.Assert(sizeof(Int64) <= _count);
-
-			#if _USE_BOUND_CHECK
-				// check) Buffer의 길이가 String 최소크기보다 작을 경우 Exception
-				if(sizeof(int)>this.m_count) 
-					throw new CGDK.Exception.Serialize(_offset, "[CGDK.buffer] buffer size is short");
-			#endif
+				if (sizeof(Int64) > _count) throw new OverflowException("buffer size is short");
+                Debug.Assert(sizeof(Int64) <= _count);
+                if (sizeof(Int64) > _count) throw new OverflowException("buffer size is short");
 
 				// 1) extract  string length
 				var size_temp = *(Int64*)_ptr;
-				var buf_size = (int)size_temp;
+				if (size_temp < 0 || size_temp > int.MaxValue) throw new OverflowException("invalid buffer length");
+                var buf_size = (int)size_temp;
 
 				// 2) update ptr & count
 				_ptr += sizeof(Int64);
@@ -1620,7 +1683,7 @@ namespace CGDK
 				// Attention) buffer의 size는 int64이다.
 
 				// check)
-				Debug.Assert(_object == null);
+				Debug.Assert(_object != null);
 
 				// 1) casting to 
 				var temp = (buffer)_object;
@@ -1655,7 +1718,7 @@ namespace CGDK
 						return;
 
 					// 5) 복사해 붙인다.
-					System.Buffer.MemoryCopy(buf_source, (void*)_ptr, _ptr_bound - _ptr, temp.Count); // NULL 포함 복사
+					System.Buffer.MemoryCopy(buf_source + temp.Offset, (void*)_ptr, _ptr_bound - _ptr, temp.Count); // NULL 포함 복사
 
 					// 6) [버퍼_길이]를 더해준다. (NULL문자열의 길이까지 포함한다.)
 					_ptr += temp.Count;
@@ -1666,17 +1729,14 @@ namespace CGDK
 				// Attention) buffer의 size는 int64이다.
 
 				// check) Buffer의 길이가 String 최소크기보다 작을 경우 Assert!
-				Debug.Assert(sizeof(Int64) <= _count);
-
-			#if _USE_BOUND_CHECK
-				// check) Buffer의 길이가 String 최소크기보다 작을 경우 Exception
-				if(sizeof(int)>this.m_count) 
-					throw new CGDK.Exception.Serialize(_offset, "[CGDK.buffer] buffer size is short");
-			#endif
+				if (sizeof(Int64) > _count) throw new OverflowException("buffer size is short");
+                Debug.Assert(sizeof(Int64) <= _count);
+                if (sizeof(Int64) > _count) throw new OverflowException("buffer size is short");
 
 				// 1) extract  string length
 				var size_temp = *(Int64*)_ptr;
-				var buf_size = (int)size_temp;
+				if (size_temp < 0 || size_temp > int.MaxValue) throw new OverflowException("invalid buffer length");
+                var buf_size = (int)size_temp;
 
 				// 2) update ptr & count
 				_ptr += sizeof(Int64);
@@ -2088,7 +2148,7 @@ namespace CGDK
 					var item = serializer_value.ProcessExtract(ref _ptr, ref _count);
 
 					// - add item
-					obj_list.Add(item);
+					obj_list[obj_list.Count - item_count] = item;
 
 					// - count down
 					--item_count;
@@ -2129,7 +2189,7 @@ namespace CGDK
 				return size;
 			}
 
-			private static readonly IBase<object> serializer_value = (IBase<object>)Builder.ProcessGetSerializer_object(typeof(T).GetGenericArguments()[0]);
+			private static readonly IBase<object> serializer_value = (IBase<object>)Builder.ProcessGetSerializer_object(typeof(T).GetElementType());
 		}
 		internal class SerializerArray_object_typed<V> : IBase<object>
 		{
@@ -2405,7 +2465,7 @@ namespace CGDK
 					var item = serializer_value.ProcessExtract(ref _ptr, ref _count);
 
 					// - add item
-					obj_list.Add(item);
+					obj_list[obj_list.Count - item_count] = item;
 
 					// - count down
 					--item_count;
@@ -2691,7 +2751,7 @@ namespace CGDK
 				}
 
 				// 1) casting
-				var dictionary_object = (IDictionary<K,V>)_object;
+				var dictionary_object = (IDictionary)_object;
 
 				// 2) write -1 
 				*(Int32*)_ptr = dictionary_object.Count;
@@ -2707,8 +2767,8 @@ namespace CGDK
 				while (iter_item.MoveNext())
 				{
 					// - write key & value
-					serializer_key.ProcessAppend(ref _ptr, _ptr_bound, iter_item.Current.Key);
-					serializer_value.ProcessAppend(ref _ptr, _ptr_bound, iter_item.Current.Value);
+					serializer_key.ProcessAppend(ref _ptr, _ptr_bound, (K)iter_item.Key);
+					serializer_value.ProcessAppend(ref _ptr, _ptr_bound, (V)iter_item.Value);
 				}
 			}
 			public unsafe T ProcessExtract(ref long _ptr, ref int _count)
@@ -2737,7 +2797,7 @@ namespace CGDK
 				Debug.Assert(obj_create != null);
 
 				// 4) casting
-				var dictionary_object = (IDictionary<K,V>)obj_create;
+				var dictionary_object = (IDictionary)obj_create;
 
 				// 5) write items
 				while (item_count > 0)
@@ -2775,7 +2835,7 @@ namespace CGDK
 					return size;
 
 				// 2) casting
-				var dictionary_object = (IDictionary<K,V>)_object;
+				var dictionary_object = (IDictionary)_object;
 
 				// 3) get Dictionary
 				var iter_item = dictionary_object.GetEnumerator();
@@ -2784,8 +2844,8 @@ namespace CGDK
 				while (iter_item.MoveNext())
 				{
 					// - add size of 'key' & 'value'
-					size += serializer_key.ProcessGetSizeOf(iter_item.Current.Key);
-					size += serializer_value.ProcessGetSizeOf(iter_item.Current.Value);
+					size += serializer_key.ProcessGetSizeOf((K)iter_item.Key);
+					size += serializer_value.ProcessGetSizeOf((V)iter_item.Value);
 				}
 
 				// return) 
@@ -2974,7 +3034,7 @@ namespace CGDK
 				}
 
 				// 1) casting to list
-				var obj_dictionary = (IDictionary<K,V>)_object;
+				var obj_dictionary = (IDictionary)_object;
 
 				// 2) write -1 
 				*(Int32*)_ptr = obj_dictionary.Count;
@@ -2989,8 +3049,8 @@ namespace CGDK
 				var iter_item = obj_dictionary.GetEnumerator();
 				while (iter_item.MoveNext())
 				{
-					serializer_key.ProcessAppend(ref _ptr, _ptr_bound, iter_item.Current.Key);
-					serializer_value.ProcessAppend(ref _ptr, _ptr_bound, iter_item.Current.Value);
+					serializer_key.ProcessAppend(ref _ptr, _ptr_bound, (K)iter_item.Key);
+					serializer_value.ProcessAppend(ref _ptr, _ptr_bound, (V)iter_item.Value);
 				}
 			}
 			public unsafe object ProcessExtract(ref long _ptr, ref int _count)
@@ -3019,7 +3079,7 @@ namespace CGDK
 					return null;
 
 				// 3) create list
-				var obj = new Dictionary<K,V>();
+				var obj = (IDictionary)Activator.CreateInstance(type_create);
 
 				// check)
 				Debug.Assert(obj != null);
@@ -3060,13 +3120,13 @@ namespace CGDK
 					return size;
 
 				// 2) get Dictionary
-				var iter_item = ((IDictionary<K,V>)_object).GetEnumerator();
+				var iter_item = ((IDictionary)_object).GetEnumerator();
 
 				// 3) add size of items
 				while (iter_item.MoveNext())
 				{
-					size += serializer_key.ProcessGetSizeOf(iter_item.Current.Key);
-					size += serializer_value.ProcessGetSizeOf(iter_item.Current.Value);
+					size += serializer_key.ProcessGetSizeOf((K)iter_item.Key);
+					size += serializer_value.ProcessGetSizeOf((V)iter_item.Value);
 				}
 
 				// return) 
@@ -3105,7 +3165,7 @@ namespace CGDK
 				}
 
 				// 1) casting to list
-				var obj_dictionary = (IDictionary<X,Y>)_object;
+				var obj_dictionary = (IDictionary)_object;
 
 				// 2) write -1 
 				*(Int32*)_ptr = obj_dictionary.Count;
@@ -3120,8 +3180,8 @@ namespace CGDK
 				var iter_item = obj_dictionary.GetEnumerator();
 				while (iter_item.MoveNext())
 				{
-					_serializer_key.ProcessAppend(ref _ptr, _ptr_bound, iter_item.Current.Key);
-					_serializer_value.ProcessAppend(ref _ptr, _ptr_bound, iter_item.Current.Value);
+					_serializer_key.ProcessAppend(ref _ptr, _ptr_bound, (X)iter_item.Key);
+					_serializer_value.ProcessAppend(ref _ptr, _ptr_bound, (Y)iter_item.Value);
 				}
 			}
 			public static unsafe object XProcessExtract<X, Y>(ref long _ptr, ref int _count, Type _type_create, IBase<X> _serializer_key, IBase<Y> _serializer_value) where X : notnull
@@ -3147,7 +3207,7 @@ namespace CGDK
 				Debug.Assert(obj != null);
 
 				// 4) casting to IList
-				var obj_dictionary = (IDictionary<X,Y>)obj;
+				var obj_dictionary = (IDictionary)obj;
 
 				// check)
 				Debug.Assert(obj_dictionary != null);
@@ -3182,13 +3242,13 @@ namespace CGDK
 					return size;
 
 				// 2) get Dictionary
-				var iter_item = ((IDictionary<X,Y>)_object).GetEnumerator();
+				var iter_item = ((IDictionary)_object).GetEnumerator();
 
 				// 3) add size of items
 				while (iter_item.MoveNext())
 				{
-					size += _serializer_key.ProcessGetSizeOf(iter_item.Current.Key);
-					size += _serializer_value.ProcessGetSizeOf(iter_item.Current.Value);
+					size += _serializer_key.ProcessGetSizeOf((X)iter_item.Key);
+					size += _serializer_value.ProcessGetSizeOf((Y)iter_item.Value);
 				}
 
 				// return) 
@@ -4640,6 +4700,8 @@ namespace CGDK
 			}
 			private static object BuildSerializer_Dictionary_object(Type _type)
 			{
+                if (_type.GetGenericTypeDefinition() != typeof(Dictionary<,>)) return BuildSerializer_Dictionary_object_o_o(_type);
+
 				return BuildSerializer_Dictionary_object_typed(_type) 
 					?? BuildSerializer_Dictionary_object_o_o(_type);
 			}
@@ -4713,7 +4775,7 @@ namespace CGDK
 				else if (typeof(System.Collections.IDictionary).IsAssignableFrom(type_value))
 					return BuildSerializer_Dictionary_object_typed_key_Directory<K>();
 				else
-					return BuildSerializer_Dictionary_object_key_o<K>(type_value); ;
+					return BuildSerializer_Dictionary_object_key_o<K>(_type_object); ;
 			}
 			private static object BuildSerializer_Dictionary_object_typed_key_string(Type _type_object)
 			{
@@ -4751,7 +4813,7 @@ namespace CGDK
 				else if (typeof(System.Collections.IDictionary).IsAssignableFrom(type_value))
 					return BuildSerializer_Dictionary_object_typed_key_Directory<string>();
 				else
-					return BuildSerializer_Dictionary_object_key_o<string>(type_value); ;
+					return BuildSerializer_Dictionary_object_key_o<string>(_type_object); ;
 			}
 			private static object BuildSerializer_Dictionary_object_typed_key_List<K>(Type _type_object) where K : notnull
 			{
@@ -4909,33 +4971,34 @@ namespace CGDK
 				Debug.Assert(type_value != null);
 
 				// 2) get template argment type
+				if (!type_value.IsGenericType || type_value.GetGenericTypeDefinition() != typeof(List<>)) return null;
 				var type_param = type_value.GetGenericArguments()[0];
 
 				// 3) ...
 				if (type_param == typeof(char))
-					return BuildSerailizer_Array_typed<char[]>();
+					return BuildSerailizer_Array_typed<List<char>>();
 				else if (type_param == typeof(sbyte))
-					return BuildSerailizer_Array_typed<sbyte[]>();
+					return BuildSerailizer_Array_typed<List<sbyte>>();
 				else if (type_param == typeof(byte))
-					return BuildSerailizer_Array_typed<byte[]>();
+					return BuildSerailizer_Array_typed<List<byte>>();
 				else if (type_param == typeof(short))
-					return BuildSerailizer_Array_typed<short[]>();
+					return BuildSerailizer_Array_typed<List<short>>();
 				else if (type_param == typeof(ushort))
-					return BuildSerailizer_Array_typed<ushort[]>();
+					return BuildSerailizer_Array_typed<List<ushort>>();
 				else if (type_param == typeof(int))
-					return BuildSerailizer_Array_typed<int[]>();
+					return BuildSerailizer_Array_typed<List<int>>();
 				else if (type_param == typeof(uint))
-					return BuildSerailizer_Array_typed<uint[]>();
+					return BuildSerailizer_Array_typed<List<uint>>();
 				else if (type_param == typeof(long))
-					return BuildSerailizer_Array_typed<long[]>();
+					return BuildSerailizer_Array_typed<List<long>>();
 				else if (type_param == typeof(ulong))
-					return BuildSerailizer_Array_typed<ulong[]>();
+					return BuildSerailizer_Array_typed<List<ulong>>();
 				else if (type_param == typeof(float))
-					return BuildSerailizer_Array_typed<float[]>();
+					return BuildSerailizer_Array_typed<List<float>>();
 				else if (type_param == typeof(double))
-					return BuildSerailizer_Array_typed<double[]>();
+					return BuildSerailizer_Array_typed<List<double>>();
 				else if (type_param == typeof(string))
-					return BuildSerailizer_Array_typed<string[]>();
+					return BuildSerailizer_Array_typed<List<string>>();
 				else
 					return null;
 			}
@@ -4996,7 +5059,7 @@ namespace CGDK
 			{
 				return new SerializerArray_object_no_typed (
 						_type,
-						(IBase<object>)ProcessGetSerializer_object(_type.GetGenericArguments()[0])
+						(IBase<object>)ProcessGetSerializer_object(_type.GetElementType())
 					);
 			}
 
@@ -5061,7 +5124,8 @@ namespace CGDK
 				Debug.Assert(type_value != null);
 
 				// 2) get template argment type
-				var type_param = type_value.GetGenericArguments()[0];
+				if (type_value.IsArray) return null;
+                var type_param = type_value.GetGenericArguments()[0];
 
 				if (type_param == typeof(char))
 					return BuildSerailizer_List_typed<List<char>>();

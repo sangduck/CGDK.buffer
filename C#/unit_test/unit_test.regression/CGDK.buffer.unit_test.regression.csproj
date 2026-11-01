@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework><IsTestProject>true</IsTestProject><IsPackable>false</IsPackable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks><LangVersion>latest</LangVersion><Nullable>enable</Nullable>
+    <BufferImplementation Condition="'$(BufferImplementation)' == ''">net</BufferImplementation>
+    <DefineConstants Condition="'$(BufferImplementation)' == 'framework'">$(DefineConstants);BUFFER_FRAMEWORK</DefineConstants>
+    <DefineConstants Condition="'$(BufferBoundCheck)' == 'true'">$(DefineConstants);_USE_BOUND_CHECK</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.7.1" />
+    <PackageReference Include="MSTest.TestAdapter" Version="2.2.10" />
+    <PackageReference Include="MSTest.TestFramework" Version="2.2.10" />
+    <Compile Include="../unit_test.functional/unit_test_regression.cs" Link="unit_test_regression.cs" />
+    <Compile Include="../unit_test.functional/unit_test_coverage.cs" Link="unit_test_coverage.cs" />
+    <Compile Include="../unit_test.functional/unit_test_object_coverage.cs" Link="unit_test_object_coverage.cs" />
+    <Compile Include="../../projects/buffer.NET/CGDKbuffer.NET.cs" Condition="'$(BufferImplementation)' == 'net'" Link="buffer.cs" />
+    <Compile Include="../../projects/buffer.NET.core/CGDKbuffer.NET.cs" Condition="'$(BufferImplementation)' == 'core'" Link="buffer.cs" />
+    <Compile Include="../../projects/buffer.NET.framework/CGDK.buffer.NET.framework.cs" Condition="'$(BufferImplementation)' == 'framework'" Link="buffer.cs" />
+  </ItemGroup>
+  <Target Name="ValidateBufferImplementation" BeforeTargets="CoreCompile" Condition="'$(BufferImplementation)' != 'net' and '$(BufferImplementation)' != 'core' and '$(BufferImplementation)' != 'framework'">
+    <Error Text="BufferImplementation must be net, core, or framework." />
+  </Target>
+</Project>

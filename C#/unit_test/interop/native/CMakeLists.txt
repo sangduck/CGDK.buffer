@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.20)
+project(buffer_interop LANGUAGES CXX)
+add_executable(buffer_interop interop.cpp)
+target_compile_features(buffer_interop PRIVATE cxx_std_20)
+target_include_directories(buffer_interop PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../../../C++/include")
+if(MSVC)
+  target_compile_options(buffer_interop PRIVATE /utf-8 /EHsc)
+endif()

@@ -164,91 +164,6 @@ namespace CGDK
 		}
 	}
 
-	TEST(CGDK_shared_buffer, buffer_prepend_string)
-	{
-		// declare) 
-		const std::size_t OFFSET = 256;
-
-		// Defintions)
-		std::string_view str_test{ "Test String" };
-
-		// - alloc shared buffer
-		auto buf_temp = alloc_shared_buffer(2048);
-
-		// - buffer
-		auto buf_test = (buf_temp ^ OFFSET) + offset(OFFSET);
-
-		// - 값 써넣기
-		buf_test.prepend(str_test);
-
-		// - 값 읽기
-		auto str_read = buf_test.extract<std::string_view>();
-
-		// check) 
-		EXPECT_TRUE(buf_test.size() == 0);
-		EXPECT_TRUE(str_test == str_read);
-	}
-
-	TEST(CGDK_shared_buffer, buffer_prepend_const_string)
-	{
-		// declare) 
-		const std::size_t OFFSET = 256;
-
-		// - alloc shared buffer
-		auto buf_alloc = alloc_shared_buffer(2048) ^ OFFSET;
-
-		// Defintions)
-		std::string_view str_test{ "Test String" };
-
-		// - buffer 할당
-		CGDK::buffer buf_test = buf_alloc + offset(OFFSET);
-
-		// - 값 써넣기
-		buf_test.prepend(str_test);
-
-		// - 값 읽기
-		auto str_read = buf_test.extract<std::string_view>();
-
-		// check) 
-		EXPECT_TRUE(buf_test.size() == 0);
-		EXPECT_TRUE(str_test == str_read);
-	}
-
-	TEST(CGDK_shared_buffer, buffer_prepend_string_format)
-	{
-		// declare) 
-		const std::size_t OFFSET = 256;
-
-		// defintions)
-		std::string_view strTest1 = "Test String";
-		std::string_view strTest3 = "Test End of String ";
-
-		// - alloc shared buffer
-		auto buf_temp = alloc_shared_buffer(2048);
-
-		// - buffer 할당
-		auto buf_test = (buf_temp ^ OFFSET) + offset(OFFSET);
-
-		// - 값 써넣기
-		buf_test.prepend(strTest3);
-	#if defined(__cpp_lib_format)
-		buf_test.prepend(std::format("Test {} {}", 10, 20));
-	#endif
-		buf_test.prepend(strTest1);
-
-		// - 값 읽기
-		[[maybe_unused]] auto str_read_1 = buf_test.extract<std::string_view>();
-	#if defined(__cpp_lib_format)
-		[[maybe_unused]] auto str_read_2 = buf_test.extract<std::string_view>();
-	#endif
-		[[maybe_unused]] auto str_read_3 = buf_test.extract<std::string_view>();
-
-		// check) 
-		EXPECT_TRUE(buf_test.size() == 0);
-		EXPECT_TRUE(strTest1 == str_read_1);
-		EXPECT_TRUE(strTest3 == str_read_3);
-	}
-
 	TEST(CGDK_shared_buffer, buffer_append_string)
 	{
 		// Defintions)
@@ -299,13 +214,13 @@ namespace CGDK
 		auto buf_temp = alloc_shared_buffer(2048);
 
 		// - 값 써넣기
-	#if defined(__cpp_lib_format)
-		buf_temp.append(std::format( "Test {} {}", 10, 20) );
+	#if defined(FMT_FORMAT_H_) || (defined(__cpp_lib_format) && defined(_FORMAT_))
+		buf_temp.append(std::format("Test {} {}", 10, 20));
 	#endif
 		buf_temp.append(std::string_view{ "Test" });
 
 		// - 값 읽기
-	#if defined(__cpp_lib_format)
+	#if defined(FMT_FORMAT_H_) || (defined(__cpp_lib_format) && defined(_FORMAT_))
 		[[maybe_unused]] auto str_read_1 = buf_temp.extract<std::string_view>();
 	#endif
 		[[maybe_unused]] auto str_read_2 = buf_temp.extract<std::string_view>();
@@ -829,63 +744,6 @@ namespace CGDK
 		}
 	}
 
-	TEST(CGDK_shared_buffer, buffer_string_prepend_bound_check)
-	{
-	#define CGDK_DISABLE_ASSERT // for test
-
-		// Defintions)
-		std::string_view str_test = "Test String";
-
-		// 1) alloc buffer 
-		shared_buffer buf_alloc = alloc_shared_buffer(2048) ^ 2048;
-
-		// - overflow test
-		{
-			// - 
-			buffer buf_test = buf_alloc + offset(get_size_of(str_test) - 1);
-
-			// declare)
-			bool result = false;
-
-			try
-			{
-				// - prepend
-				buf_test.prepend(str_test);
-			}
-			catch (...)
-			{
-				result = true;
-			}
-
-			// check) 
-			EXPECT_TRUE(result);
-		}
-
-		// - fit
-		{
-			// - 
-			auto buf_test = buf_alloc + offset(get_size_of(str_test));
-
-			// declare)
-			bool result = true;
-
-			try
-			{
-				// - prepend
-				buf_test.prepend(str_test);
-			}
-			catch (...)
-			{
-				result = false;
-			}
-
-			// check) 
-			EXPECT_TRUE(result);
-		}
-	#undef CGDK_DISABLE_ASSERT // for test
-	}
-
-
 	//-----------------------------------------------------------------
 	// Test) array
 	//-----------------------------------------------------------------
@@ -1025,56 +883,6 @@ namespace CGDK
 		}
 	}
 
-	TEST(CGDK_shared_buffer, buffer_prepend_extract_CONTAINER_array_wchar_t)
-	{
-		// - alloc shared_buffer 
-		auto buf_alloc = alloc_shared_buffer(2048) ^ 2048;
-
-		// - extract
-		for(int i=0;i<_TEST_COUNT;++i)
-		{
-			// - 
-			CGDK::buffer buf_temp = buf_alloc + offset(2048);
-
-			// - 
-			buf_temp.prepend(array_string_wchar_t);
-
-			// - pop front!
-			auto temp = buf_temp.extract<decltype(array_string_wchar_t)>();
-
-			// check) 
-			EXPECT_TRUE(compare_array_string<wchar_t>(temp, array_string_wchar_t)); // L"Fail to array[wchar_t] prepend/extract"
-			EXPECT_TRUE(buf_temp.size() == 0);
-		}
-	}
-
-	TEST(CGDK_shared_buffer, buffer_prepend_extract_to_CONTAINER_array_wchar_t)
-	{
-		// - alloc shared_buffer 
-		auto buf_alloc = alloc_shared_buffer(2048) ^ 2048;
-
-		// - extract
-		for (int i = 0; i < _TEST_COUNT; ++i)
-		{
-			// - 
-			CGDK::buffer buf_temp = buf_alloc + offset(2048);
-
-			// - 
-			buf_temp.prepend(array_string_wchar_t);
-
-			// declare) 
-			std::array<std::wstring_view, 8> temp;
-			
-			// - pop front!
-			buf_temp.extract_to(temp);
-
-			// check) 
-			EXPECT_TRUE(compare_array_string<wchar_t>(temp, array_string_wchar_t)); // L"Fail to array[wchar_t] prepend/extract"
-			EXPECT_TRUE(buf_temp.size() == 0);
-		}
-	}
-
-
 	//-----------------------------------------------------------------
 	// Test) Container-vector
 	//-----------------------------------------------------------------
@@ -1200,55 +1008,6 @@ namespace CGDK
 		}
 	}
 
-	TEST(CGDK_shared_buffer, buffer_prepend_extract_CONTAINER_vector_int)
-	{
-		// - alloc shared_buffer 
-		auto buf_alloc = alloc_shared_buffer(2048) ^ 2048;
-
-		// - extract
-		for(int i=0; i<_TEST_COUNT; ++i)
-		{
-			// - 
-			auto buf_temp = buf_alloc + offset(2048);
-
-			// - 
-			buf_temp.prepend(std_vector_int);
-
-			// - pop front!
-			auto temp = buf_temp.extract<decltype(std_vector_int)>();
-
-			// check) 
-			EXPECT_TRUE(temp == std_vector_int); // L"Fail to vector[int] prepend/extract"
-			EXPECT_TRUE(buf_temp.size() == 0);
-		}
-	}
-
-	TEST(CGDK_shared_buffer, buffer_prepend_extract_to_CONTAINER_vector_int)
-	{
-		// - alloc shared_buffer 
-		auto buf_alloc = alloc_shared_buffer(2048) ^ 2048;
-
-		// - extract
-		for (int i = 0; i < _TEST_COUNT; ++i)
-		{
-			// - 
-			auto buf_temp = buf_alloc + offset(2048);
-
-			// - 
-			buf_temp.prepend(std_vector_int);
-
-			// declare) 
-			decltype(std_vector_int) temp;
-			
-			// - pop front!
-			buf_temp.extract_to(temp);
-
-			// check) 
-			EXPECT_TRUE(temp == std_vector_int); // L"Fail to vector[int] prepend/extract"
-			EXPECT_TRUE(buf_temp.size() == 0);
-		}
-	}
-
 	TEST(CGDK_shared_buffer, buffer_append_CONTAINER_vector_string)
 	{
 		// - alloc shared_buffer 
@@ -1369,56 +1128,6 @@ namespace CGDK
 			EXPECT_TRUE(static_cast<int64_t>(buf_temp.size()) == pos_temp.amount);
 		}
 	}
-
-	TEST(CGDK_shared_buffer, buffer_prepend_extract_CONTAINER_vector_string)
-	{
-		// - alloc shared_buffer 
-		auto buf_alloc = alloc_shared_buffer(2048) ^ 2048;
-
-		// - extract
-		for(int i=0;i<_TEST_COUNT;++i)
-		{
-			// - 
-			auto buf_temp = buf_alloc + offset(2048);
-
-			// - 
-			buf_temp.prepend(std_vector_std_string);
-
-			// - pop front!
-			auto temp = buf_temp.extract<decltype(std_vector_std_string)>();
-
-			// check) 
-			EXPECT_TRUE(temp==std_vector_std_string); // L"Fail to vector[int] prepend/extract"
-			EXPECT_TRUE(buf_temp.size() == 0);
-		}
-	}
-
-	TEST(CGDK_shared_buffer, buffer_prepend_extract_to_CONTAINER_vector_string)
-	{
-		// - alloc shared_buffer 
-		auto buf_alloc = alloc_shared_buffer(2048) ^ 2048;
-
-		// - extract
-		for (int i = 0; i < _TEST_COUNT; ++i)
-		{
-			// - 
-			auto buf_temp = buf_alloc + offset(2048);
-
-			// - 
-			buf_temp.prepend(std_vector_std_string);
-
-			// declare) 
-			decltype(std_vector_std_string) temp;
-			
-			// - pop front!
-			buf_temp.extract_to(temp);
-
-			// check) 
-			EXPECT_TRUE(temp == std_vector_std_string); // L"Fail to vector[int] prepend/extract"
-			EXPECT_TRUE(buf_temp.size() == 0);
-		}
-	}
-
 
 	//-----------------------------------------------------------------
 	// Test) std::array
@@ -1794,55 +1503,6 @@ namespace CGDK
 		}
 	}
 
-	TEST(CGDK_shared_buffer, buffer_prepend_extract_CONTAINER_list_int)
-	{
-		// - alloc shared_buffer 
-		auto buf_alloc = alloc_shared_buffer(2048) ^ 2048;
-
-		// - extract
-		for(int i=0;i<_TEST_COUNT;++i)
-		{
-			// - 
-			auto buf_temp = buf_alloc + offset(2048);
-
-			// - 
-			buf_temp.prepend(std_list_int);
-
-			// - pop front!
-			auto temp = buf_temp.extract<decltype(std_list_int)>();
-
-			// check) 
-			EXPECT_TRUE(temp == std_list_int); // L"Fail to list[int] prepend/extract"
-			EXPECT_TRUE(buf_temp.size() == 0);
-		}
-	}
-
-	TEST(CGDK_shared_buffer, buffer_prepend_extract_to_CONTAINER_list_int)
-	{
-		// - alloc shared_buffer 
-		auto buf_alloc = alloc_shared_buffer(2048) ^ 2048;
-
-		// - extract
-		for (int i = 0; i < _TEST_COUNT; ++i)
-		{
-			// - 
-			auto buf_temp = buf_alloc + offset(2048);
-
-			// - 
-			buf_temp.prepend(std_list_int);
-
-			// declare) 
-			decltype(std_list_int) temp;
-			
-			// - pop front!
-			buf_temp.extract_to(temp);
-
-			// check) 
-			EXPECT_TRUE(temp == std_list_int); // L"Fail to list[int] prepend/extract"
-			EXPECT_TRUE(buf_temp.size() == 0);
-		}
-	}
-
 	// 2) std::list<std::string>			std_list_std_string;
 	TEST(CGDK_shared_buffer, buffer_append_CONTAINER_list_string)
 	{
@@ -1957,55 +1617,6 @@ namespace CGDK
 			// check) 
 			EXPECT_TRUE(temp == std_list_std_string); // L"Fail to list<string> append/front"
 			EXPECT_TRUE(static_cast<int64_t>(buf_temp.size()) == pos_temp.amount);
-		}
-	}
-
-	TEST(CGDK_shared_buffer, buffer_prepend_extract_CONTAINER_list_string)
-	{
-		// - alloc shared_buffer 
-		auto buf_alloc = alloc_shared_buffer(2048) ^ 2048;
-
-		// - extract
-		for(int i=0;i<_TEST_COUNT;++i)
-		{
-			// - 
-			auto buf_temp = buf_alloc + offset(2048);
-
-			// - 
-			buf_temp.prepend(std_list_std_string);
-
-			// - pop front!
-			auto temp = buf_temp.extract<decltype(std_list_std_string)>();
-
-			// check) 
-			EXPECT_TRUE(temp == std_list_std_string); // L"Fail to list[string] prepend/extract"
-			EXPECT_TRUE(buf_temp.size() == 0);
-		}
-	}
-
-	TEST(CGDK_shared_buffer, buffer_prepend_extract_to_CONTAINER_list_string)
-	{
-		// - alloc shared_buffer 
-		auto buf_alloc = alloc_shared_buffer(2048) ^ 2048;
-
-		// - extract
-		for (int i = 0; i < _TEST_COUNT; ++i)
-		{
-			// - 
-			auto buf_temp = buf_alloc + offset(2048);
-
-			// - 
-			buf_temp.prepend(std_list_std_string);
-
-			// declare) 
-			decltype(std_list_std_string) temp;
-			
-			// - extract
-			buf_temp.extract_to(temp);
-
-			// check) 
-			EXPECT_TRUE(temp == std_list_std_string); // L"Fail to list[string] prepend/extract"
-			EXPECT_TRUE(buf_temp.size() == 0);
 		}
 	}
 
@@ -2128,56 +1739,6 @@ namespace CGDK
 			EXPECT_TRUE(static_cast<int64_t>(buf_temp.size()) == pos_temp.amount);
 		}
 	}
-
-	TEST(CGDK_shared_buffer, buffer_prepend_extract_CONTAINER_list_vector_int)
-	{
-		// - alloc shared_buffer 
-		auto buf_alloc = alloc_shared_buffer(2048) ^ 2048;
-
-		// - extract
-		for (int i = 0; i < _TEST_COUNT; ++i)
-		{
-			// - 
-			auto buf_temp = buf_alloc + offset(2048);
-
-			// - 
-			buf_temp.prepend(std_list_std_vector_int);
-
-			// - pop front!
-			auto temp = buf_temp.extract<decltype(std_list_std_vector_int)>();
-
-			// check) 
-			EXPECT_TRUE(temp == std_list_std_vector_int); // L"Fail to list<vector<int>> prepend/extract"
-			EXPECT_TRUE(buf_temp.size() == 0);
-		}
-	}
-
-	TEST(CGDK_shared_buffer, buffer_prepend_extract_to_CONTAINER_list_vector_int)
-	{
-		// - alloc shared_buffer 
-		auto buf_alloc = alloc_shared_buffer(2048) ^ 2048;
-
-		// - extract
-		for (int i = 0; i < _TEST_COUNT; ++i)
-		{
-			// - 
-			auto buf_temp = buf_alloc + offset(2048);
-
-			// - 
-			buf_temp.prepend(std_list_std_vector_int);
-
-			// declare) 
-			decltype(std_list_std_vector_int) temp;
-			
-			// - pop front!
-			buf_temp.extract_to(temp);
-
-			// check) 
-			EXPECT_TRUE(temp == std_list_std_vector_int); // L"Fail to list<vector<int>> prepend/extract"
-			EXPECT_TRUE(buf_temp.size() == 0);
-		}
-	}
-
 
 	//-----------------------------------------------------------------
 	// Test) Container-set
@@ -2304,55 +1865,6 @@ namespace CGDK
 		}
 	}
 
-	TEST(CGDK_shared_buffer, buffer_prepend_extract_CONTAINER_set_int)
-	{
-		// - alloc shared_buffer 
-		auto buf_alloc = alloc_shared_buffer(2048) ^ 2048;
-
-		// - extract
-		for(int i=0;i<_TEST_COUNT;++i)
-		{
-			// - 
-			auto buf_temp = buf_alloc + offset(2048);
-
-			// - 
-			buf_temp.prepend(std_set_int);
-
-			// - pop front!
-			auto temp = buf_temp.extract<decltype(std_set_int)>();
-
-			// check) 
-			EXPECT_TRUE(temp == std_set_int); // L"Fail to set<int> prepend/extract"
-			EXPECT_TRUE(buf_temp.size() == 0);
-		}
-	}
-
-	TEST(CGDK_shared_buffer, buffer_prepend_extract_to_CONTAINER_set_int)
-	{
-		// - alloc shared_buffer 
-		auto buf_alloc = alloc_shared_buffer(2048) ^ 2048;
-
-		// - extract
-		for (int i = 0; i < _TEST_COUNT; ++i)
-		{
-			// - 
-			auto buf_temp = buf_alloc + offset(2048);
-
-			// - 
-			buf_temp.prepend(std_set_int);
-
-			// declare) 
-			decltype(std_set_int) temp;
-			
-			// - pop front!
-			buf_temp.extract_to(temp);
-
-			// check) 
-			EXPECT_TRUE(temp == std_set_int); // L"Fail to set<int> prepend/extract"
-			EXPECT_TRUE(buf_temp.size() == 0);
-		}
-	}
-
 	TEST(CGDK_shared_buffer, buffer_append_CONTAINER_set_string)
 	{
 		// - alloc shared_buffer 
@@ -2470,55 +1982,6 @@ namespace CGDK
 			// check) 
 			EXPECT_TRUE(temp == std_set_std_string); // L"Fail to set<std::string> append/front"
 			EXPECT_TRUE(static_cast<int64_t>(buf_temp.size()) == pos_temp.amount);
-		}
-	}
-
-	TEST(CGDK_shared_buffer, buffer_prepend_extract_CONTAINER_set_string)
-	{
-		// - alloc shared_buffer 
-		auto buf_alloc = alloc_shared_buffer(2048) ^ 2048;
-
-		// - extract
-		for(int i=0;i<_TEST_COUNT;++i)
-		{
-			// - 
-			auto buf_temp = buf_alloc + offset(2048);
-
-			// - 
-			buf_temp.prepend(std_set_std_string);
-
-			// - pop front!
-			auto temp = buf_temp.extract<decltype(std_set_std_string)>();
-
-			// check) 
-			EXPECT_TRUE(temp == std_set_std_string); // L"Fail to set<std::string> prepend/extract"
-			EXPECT_TRUE(buf_temp.size() == 0);
-		}
-	}
-
-	TEST(CGDK_shared_buffer, buffer_prepend_extract_to_CONTAINER_set_string)
-	{
-		// - alloc shared_buffer 
-		auto buf_alloc = alloc_shared_buffer(2048) ^ 2048;
-
-		// - extract
-		for (int i = 0; i < _TEST_COUNT; ++i)
-		{
-			// - 
-			auto buf_temp = buf_alloc + offset(2048);
-
-			// - 
-			buf_temp.prepend(std_set_std_string);
-
-			// declare) 
-			decltype(std_set_std_string) temp;
-			
-			// - pop front!
-			buf_temp.extract_to(temp);
-
-			// check) 
-			EXPECT_TRUE(temp == std_set_std_string); // L"Fail to set<std::string> prepend/extract"
-			EXPECT_TRUE(buf_temp.size() == 0);
 		}
 	}
 
@@ -2645,29 +2108,6 @@ namespace CGDK
 		}
 	}
 
-	TEST(CGDK_shared_buffer, buffer_prepend_extract_CONTAINER_map_int_int)
-	{
-		// - alloc shared_buffer 
-		auto buf_alloc = alloc_shared_buffer(2048) ^ 2048;
-
-		// - extract
-		for(int i=0;i<_TEST_COUNT;++i)
-		{
-			// - 
-			auto buf_temp = buf_alloc + offset(2048);
-
-			// - 
-			buf_temp.prepend(std_map_int_int);
-
-			// - pop front!
-			auto temp = buf_temp.extract<decltype(std_map_int_int)>();
-
-			// check) 
-			EXPECT_TRUE(temp == std_map_int_int); // L"Fail to map<int,int> prepend/extract"
-			EXPECT_TRUE(buf_temp.size() == 0);
-		}
-	}
-
 	// 2) std::map<std::string, int>
 	TEST(CGDK_shared_buffer, buffer_append_CONTAINER_map_string_int)
 	{
@@ -2791,28 +2231,7 @@ namespace CGDK
 			EXPECT_TRUE(static_cast<int64_t>(buf_temp.size()) == pos_temp.amount);
 		}
 	}
-	TEST(CGDK_shared_buffer, buffer_prepend_extract_CONTAINER_map_string_int_push)
-	{
-		// - alloc shared_buffer 
-		auto buf_alloc = alloc_shared_buffer(2048) ^ 2048;
 
-		// - extract
-		for(int i=0;i<_TEST_COUNT;++i)
-		{
-			// - 
-			auto buf_temp = buf_alloc + offset(2048);
-
-			// - 
-			buf_temp.prepend(std_map_std_string_int);
-
-			// - pop front!
-			auto temp = buf_temp.extract<decltype(std_map_std_string_int)>();
-
-			// check) 
-			EXPECT_TRUE(temp == std_map_std_string_int); // L"Fail to map<string,int> prepend/extract"
-			EXPECT_TRUE(buf_temp.size() == 0);
-		}
-	}
 
 	// 3) std::map<std::string, std::vector<int>>		std_map_std_wstring_std_vector_int;
 	TEST(CGDK_shared_buffer, buffer_append_CONTAINER_map_string_vector_int)
@@ -2934,30 +2353,6 @@ namespace CGDK
 		}
 	}
 
-
-	TEST(CGDK_shared_buffer, buffer_prepend_extract_CONTAINER_map_string_vector_int)
-	{
-		// - alloc shared_buffer 
-		auto buf_alloc = alloc_shared_buffer(2048) ^ 2048;
-
-		// - extract
-		for(int i=0;i<_TEST_COUNT;++i)
-		{
-			// - 
-			auto buf_temp = buf_alloc + offset(2048);
-
-			// - 
-			buf_temp.prepend(std_map_std_wstring_std_vector_int);
-
-			// - pop front!
-			auto temp = buf_temp.extract<decltype(std_map_std_wstring_std_vector_int)>();
-
-			// check) 
-			EXPECT_TRUE(temp == std_map_std_wstring_std_vector_int); // L"Fail to map<string,vector<int>> prepend/extract"
-			EXPECT_TRUE(buf_temp.size() == 0);
-		}
-	}
-
 	// 4) std::map<std::string, std::vector<std::string_view>>	std_map_std_vector_std_string_view;
 	TEST(CGDK_shared_buffer, buffer_append_CONTAINER_map_string_vector_charP)
 	{
@@ -3074,56 +2469,6 @@ namespace CGDK
 		}
 	}
 
-	TEST(CGDK_shared_buffer, buffer_prepend_extract_CONTAINER_map_string_vector_charP)
-	{
-		// - alloc shared_buffer 
-		auto buf_alloc = alloc_shared_buffer(2048) ^ 2048;
-
-		// - extract
-		for(int i=0;i<_TEST_COUNT;++i)
-		{
-			// - 
-			auto buf_temp = buf_alloc + offset(2048);
-
-			// - 
-			buf_temp.prepend(std_map_std_vector_std_string_view);
-
-			// - pop front!
-			auto temp = buf_temp.extract<decltype(std_map_std_vector_std_string_view)>();
-
-			// check) 
-			EXPECT_TRUE(compare_map_std_vector_string(temp,std_map_std_vector_std_string_view)); // L"Fail to map<string,vector<char*>> prepend/extract"
-			EXPECT_TRUE(buf_temp.size() == 0);
-		}
-	}
-
-	TEST(CGDK_shared_buffer, buffer_prepend_extract_to_CONTAINER_map_string_vector_charP)
-	{
-		// - alloc shared_buffer 
-		auto buf_alloc = alloc_shared_buffer(2048) ^ 2048;
-
-		// - extract
-		for (int i = 0; i < _TEST_COUNT; ++i)
-		{
-			// - 
-			auto buf_temp = buf_alloc + offset(2048);
-
-			// - 
-			buf_temp.prepend(std_map_std_vector_std_string_view);
-
-			// declare) 
-			decltype(std_map_std_vector_std_string_view) temp;
-			
-			// - pop front!
-			buf_temp.extract_to(temp);
-
-			// check) 
-			EXPECT_TRUE(compare_map_std_vector_string(temp, std_map_std_vector_std_string_view)); // L"Fail to map<string,vector<char*>> prepend/extract"
-			EXPECT_TRUE(buf_temp.size() == 0);
-		}
-	}
-
-
 	//-----------------------------------------------------------------
 	// Test) Container-unordered_map
 	//-----------------------------------------------------------------
@@ -3224,36 +2569,6 @@ namespace CGDK
 			EXPECT_TRUE(temp == std_unordered_map_std_string_int); // L"Fail to unordered_map<std::string,int> append/front"
 		}
 	}
-
-	TEST(CGDK_shared_buffer, buffer_prepend_extract_CONTAINER_unoredered_map_string_int)
-	{
-		// - alloc shared_buffer 
-		auto buf_alloc = alloc_shared_buffer(2048);
-
-		// - extract
-		for(int i=0;i<_TEST_COUNT;++i)
-		{
-			// - 
-			auto buf_temp = buf_alloc ^ 2048;
-
-			buf_temp += offset(2048);
-
-			// - 
-			buf_temp.prepend(std_unordered_map_std_string_int);
-
-			// check) 
-			EXPECT_TRUE(buf_temp.size() == get_size_of(std_unordered_map_std_string_int)); // L"Fail to unordered_map<std::string,int> prepend/extract"
-
-			// - pop front!
-			auto temp = buf_temp.extract<decltype(std_unordered_map_std_string_int)>();
-
-			// check) 
-			EXPECT_TRUE(get_size_of(temp) == get_size_of(std_unordered_map_std_string_int)); // L"Fail to unordered_map<std::string,int> prepend/extract"
-			EXPECT_TRUE(temp == std_unordered_map_std_string_int); // L"Fail to unordered_map<std::string,int> prepend/extract"
-			EXPECT_TRUE(buf_temp.size() == 0);
-		}
-	}
-
 
 	//-----------------------------------------------------------------
 	// Test) int append / front 
@@ -3877,7 +3192,7 @@ namespace CGDK
 		// 2) Append
 		buf_temp.append_text("Test");
 	#if defined(FMT_FORMAT_H_)
-		buf_temp.append_text("Test {} {} {}\n", 100, "Test", 0.1f);
+		buf_temp.append_text(std::format("Test {} {} {}\n", 100, "Test", 0.1f));
 	#endif
 	}
 

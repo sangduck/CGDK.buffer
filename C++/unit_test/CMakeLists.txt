@@ -1,41 +1,25 @@
-#*****************************************************************************
-#*                                                                           *
-#*                      Cho sanghyun's Game Classes II                       *
-#*                      Ver 10.0 / release 2019.12.11                        *
-#*                                                                           *
-#*                            CMake - CGDK.system                            *
-#*                                                                           *
-#*                                                                           *
-#*                                                                           *
-#*                                                                           *
-#*  This Program is programmed by Cho SangHyun. sangduck@cgcii.co.kr         *
-#*  Best for Game Developement and Optimized for Game Developement.          *
-#*                                                                           *
-#*                (c) 2016 Cho Sanghyun All right reserved.                  *
-#*                          http://www.CGCII.co.kr                           *
-#*                                                                           *
-#*****************************************************************************
-
-#-----------------------------------------------------------------------------
-# setting
-#-----------------------------------------------------------------------------
-# 1) build version
-CMAKE_MINIMUM_REQUIRED ( VERSION 3.20 )
-CMAKE_POLICY( VERSION 3.20 )
-
-# 2) project version
-SET ( PROJECT_VERSION_MAJOR 10 )
-SET ( PROJECT_VERSION_MINOR 0 )
-SET ( PROJECT_VERSION_PATCH 100 )
-SET ( PROJECT_VERSION_TWEAK 1 )
-
-# 3) project name
-PROJECT ( "CGDK.buffer.unit_test" )
-
-
-#-----------------------------------------------------------------------------
-# compile
-#-----------------------------------------------------------------------------
-# 1) uint.test
-ADD_SUBDIRECTORY (./unit_test.benchmark.basic)
-ADD_SUBDIRECTORY (./unit_test.function)
+cmake_minimum_required(VERSION 3.20)
+project(CGDK.buffer.unit_test LANGUAGES CXX)
+include(CTest)
+find_package(GTest CONFIG REQUIRED)
+option(CGDK_BUFFER_BUILD_BENCHMARKS "Build serialization benchmarks" ON)
+option(CGDK_BUFFER_COMPARE_SERIALIZERS "Build Protobuf and FlatBuffers comparisons" ON)
+set(CGDK_BUFFER_BENCHMARK_ITERATIONS 1000000 CACHE STRING "Iterations per benchmark")
+function(cgdk_buffer_test target)
+    target_compile_features(${target} PRIVATE cxx_std_20)
+    target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../include")
+    target_link_libraries(${target} PRIVATE GTest::gtest_main)
+    if(MSVC)
+        target_compile_options(${target} PRIVATE /utf-8 /EHsc)
+    endif()
+    add_test(NAME ${target} COMMAND ${target})
+endfunction()
+add_subdirectory(unit_test.function)
+if(CGDK_BUFFER_BUILD_BENCHMARKS)
+    if(CGDK_BUFFER_COMPARE_SERIALIZERS)
+        find_package(Protobuf CONFIG REQUIRED)
+        find_package(flatbuffers CONFIG REQUIRED)
+    endif()
+    add_subdirectory(unit_test.benchmark.basic)
+    add_subdirectory(unit_test.benchmark.complex)
+endif()

@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <TargetFramework>net8.0</TargetFramework>
@@ -7,7 +7,7 @@
 
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
-    <AllowUnsafeBlocks>False</AllowUnsafeBlocks>
+    <AllowUnsafeBlocks>True</AllowUnsafeBlocks>
   </PropertyGroup>
 
   <ItemGroup>
@@ -17,14 +17,11 @@
     <PackageReference Include="coverlet.collector" Version="3.2.0" />
   </ItemGroup>
 	
-  <ItemGroup>
-    <Analyzer Include="..\..\..\dll\CGDK.buffer.Generator.dll" />
-  </ItemGroup>
+  
 	
   <ItemGroup>
-    <Reference Include="CGDK.buffer">
-      <HintPath>..\..\..\dll\CGDK.buffer.dll</HintPath>
-    </Reference>
+    <ProjectReference Include="../../../projects/buffer.NET/CGDK.buffer.NET.csproj" />
+    <ProjectReference Include="../../../projects/CGDK.buffer.Generator/CGDK.buffer.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>
 
   <Import Project="..\CGDK.buffer.unit_test.functional.projitems" Label="Shared" />

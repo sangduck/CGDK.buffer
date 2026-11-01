@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks><LangVersion>latest</LangVersion>
+    <BufferImplementation Condition="'$(BufferImplementation)' == ''">net</BufferImplementation>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../projects/buffer.NET/CGDKbuffer.NET.cs" Condition="'$(BufferImplementation)' == 'net'" Link="buffer.cs" />
+    <Compile Include="../../projects/buffer.NET.core/CGDKbuffer.NET.cs" Condition="'$(BufferImplementation)' == 'core'" Link="buffer.cs" />
+    <Compile Include="../../projects/buffer.NET.framework/CGDK.buffer.NET.framework.cs" Condition="'$(BufferImplementation)' == 'framework'" Link="buffer.cs" />
+  </ItemGroup>
+</Project>

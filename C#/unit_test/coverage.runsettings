@@ -1,0 +1,5 @@
+<RunSettings>
+  <DataCollectionRunSettings><DataCollectors><DataCollector friendlyName="XPlat Code Coverage">
+    <Configuration><Format>cobertura</Format><Include>[CGDK.buffer]*</Include></Configuration>
+  </DataCollector></DataCollectors></DataCollectionRunSettings>
+</RunSettings>
