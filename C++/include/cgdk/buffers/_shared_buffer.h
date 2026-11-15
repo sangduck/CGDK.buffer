@@ -28,7 +28,9 @@ public:
 			using size_type	  = typename base_t::size_type;
 			using memory_t	  = Imemory;
 
-		#if defined(_CGDK)
+		#if defined(_UNREAL)
+			using object_ptr_t = TSharedPtr<memory_t>;
+		#elif defined(_CGDK)
 			using object_ptr_t = object_ptr<memory_t>;
 		#else
 			using object_ptr_t = std::shared_ptr<memory_t>;
@@ -52,7 +54,7 @@ public:
 	constexpr _shared_buffer(base_t&& _buffer) noexcept : base_t(std::move(_buffer)) { _buffer = base_t{}; }
 
 protected:
-#if defined(_CGDK)
+#if defined(_CGDK) && !defined(_UNREAL)
 	constexpr _shared_buffer(const base_t& _buffer, Imemory* _psource) noexcept : base_t(_buffer), psource(_psource) {}
 	constexpr _shared_buffer(base_t&& _buffer, Imemory* _psource) noexcept : base_t(std::move(_buffer)), psource(_psource) { _buffer = base_t{}; }
 #else
@@ -62,7 +64,12 @@ protected:
 
 public:
 	// 1) capacity/clear/copy/clone
-		#if defined(_CGDK)
+		#if defined(_UNREAL)
+			void				reserve(std::size_t _size) { if ((this->data_ + _size) <= base_t::get_upper_bound()) return; _change_source(_alloc_shared_buffer(_size).move_out_source()); }
+			void				resize(std::size_t _new_size) { this->reserve(_new_size); this->size_ = _new_size; }
+			self_t				clone() const { self_t a = _alloc_shared_buffer(this->size_); a._append_bytes(this->size_, this->data_); return a;}
+			self_t				clone(size_t _buffer_size) const { if(_buffer_size < this->size_) _buffer_size = this->size_; self_t a = _alloc_shared_buffer(_buffer_size); a._append_bytes(this->size_, this->data_); return a;}
+		#elif defined(_CGDK)
 			void				reserve(std::size_t _size CGNEW_DEBUG_INFO_COMMA CGNEW_DEBUG_INFO_PARAMETERS_WITH_DEFAULT) { if ((this->data_ + _size) <= base_t::get_upper_bound()) return; _change_source(_mem_alloc(_size CGNEW_DEBUG_INFO_COMMA CGNEW_DEBUG_INFO_PARAMETERS_PASSING));}
 			void				resize(std::size_t _new_size CGNEW_DEBUG_INFO_COMMA CGNEW_DEBUG_INFO_PARAMETERS_WITH_DEFAULT) { reserve(_new_size CGNEW_DEBUG_INFO_COMMA CGNEW_DEBUG_INFO_PARAMETERS_PASSING); this->size_ = _new_size; }
 			self_t				clone(CGNEW_DEBUG_INFO_PARAMETERS_WITH_DEFAULT) const { self_t a; a = _mem_alloc(this->size_ CGNEW_DEBUG_INFO_COMMA CGNEW_DEBUG_INFO_PARAMETERS_PASSING); a._append_bytes(this->size_, this->data_); return a;}
@@ -74,7 +81,11 @@ public:
 			self_t				clone(size_t _buffer_size) const { if(_buffer_size < this->size_) _buffer_size = this->size_; self_t a = _alloc_shared_buffer(_buffer_size); a._append_bytes(this->size_, this->data_); return a;}
 		#endif
 			void				shrink_to_fit()	 { if(this->remained_size() == 0) return; *this = this->clone(); }
+		#if defined(_UNREAL)
+			void				clear() noexcept { base_t::clear(); this->psource.Reset();}
+		#else
 			void				clear() noexcept { base_t::clear(); this->psource.reset();}
+		#endif
 			void				swap(self_t& _rhs) noexcept { base_t::swap(_rhs); object_ptr_t p = std::move(_rhs.psource); _rhs.psource = std::move(this->psource); this->psource = std::move(p);}
 			void				swap(base_t& _rhs) noexcept { base_t::swap(_rhs);}
 	constexpr self_t			remained() const noexcept { return self_t(base_t(typename base_t::base_t{ this->get_back_ptr(), 0 }, this->bound), this->psource); }
@@ -98,13 +109,15 @@ public:
 	constexpr auto				extract(CGDK::size _length) { return self_t { base_t::extract(_length), psource }; }
 
 	// 3) reference																							  
-	#if defined(_CGDK)
+	#if defined(_CGDK) && !defined(_UNREAL)
 			void				set_source(Imemory* _pbuffer) noexcept { _set_source(_pbuffer);}
 	#endif
 			void				set_source(const object_ptr_t& _source) noexcept { _set_source(_source);}
 			void				set_source(object_ptr_t&& _source) noexcept { _set_source(std::move(_source));}
 			object_ptr_t		get_source() const noexcept { return psource;}
-	#if defined(_CGDK)
+	#if defined(_UNREAL)
+	[[nodiscard]] bool			is_source_unique() const noexcept { return psource.IsValid() && psource.GetSharedReferenceCount() == 1; } // - only this buffer refers the memory (it can be reused)
+	#elif defined(_CGDK)
 	[[nodiscard]] bool			is_source_unique() const noexcept { return psource.exist() && psource->reference_count() == 1; } // - only this buffer refers the memory (it can be reused)
 	#else
 	[[nodiscard]] bool			is_source_unique() const noexcept { return psource && psource.use_count() == 1; } // - only this buffer refers the memory (it can be reused)
@@ -155,11 +168,16 @@ public:
 	constexpr self_t&			operator =  (buffer_base<T>&& _rhs) { base_t::operator=(std::move(_rhs)); return *this;}
 	constexpr self_t&			operator =  (const self_t& _rhs) noexcept { this->psource = _rhs.psource; base_t::operator=(_rhs); return *this;}
 	constexpr self_t&			operator =  (self_t&& _rhs) noexcept { this->psource = std::move(_rhs.psource); base_t::operator=(std::move(_rhs)); return *this;}
+	#if defined(_UNREAL)
+			self_t&				operator =  (const object_ptr_t& _rhs) noexcept { base_t::operator=(to_base_t<BASE_T>::casting(_rhs.Get())); this->psource = _rhs; return *this; }
+			self_t&				operator =  (object_ptr_t&& _rhs) noexcept { base_t::operator=(to_base_t<BASE_T>::casting(_rhs.Get())); this->psource = std::move(_rhs); return *this; }
+	#else
 	#if defined(_CGDK)
 			self_t&				operator =  (Imemory* _rhs) noexcept { base_t::operator=(to_base_t<BASE_T>::casting(_rhs)); this->psource = _rhs; return *this;}
 	#endif
 			self_t&				operator =  (const object_ptr_t& _rhs) noexcept { base_t::operator=(to_base_t<BASE_T>::casting(_rhs)); this->psource = _rhs; return *this; }
 			self_t&				operator =  (object_ptr_t&& _rhs) noexcept { base_t::operator=(to_base_t<BASE_T>::casting(_rhs.get())); this->psource = std::move(_rhs); return *this; }
+	#endif
 
 			// [operator] ^=
 			template<class T>
@@ -196,11 +214,17 @@ public:
 			template<class BUFFER_T>
 	constexpr _shared_buffer<BUFFER_T> _extract_shared_buffer();
 protected:
+#if defined(_UNREAL)
+	constexpr void				_change_source(object_ptr_t&& _pmem_new) noexcept { if(this->size_ > 0) { ::memcpy(_pmem_new->data(), this->data_, this->size_);} this->data_ = _pmem_new->data(); _set_source(std::move(_pmem_new)); _pmem_new.Reset(); }
+	constexpr void				_set_source(const object_ptr_t& _pmem_new) noexcept { this->psource = _pmem_new; base_t::_set_bound(this->psource->get_bound()); }
+	constexpr void				_set_source(object_ptr_t&& _pmem_new) noexcept { this->psource = std::move(_pmem_new); base_t::_set_bound(this->psource->get_bound()); _pmem_new.Reset(); }
+#else
 	constexpr void				_change_source(object_ptr_t&& _pmem_new) noexcept { if(this->size_ > 0) { ::memcpy(_pmem_new->data(), this->data_, this->size_);} this->data_ = _pmem_new->data(); _set_source(std::move(_pmem_new)); _pmem_new.reset(); }
 #if defined(_CGDK)
 	constexpr void				_set_source(Imemory* _pmem_new) noexcept { this->psource = _pmem_new; base_t::_set_bound(_pmem_new->get_bound());}
 #endif
 	constexpr void				_set_source(object_ptr_t&& _pmem_new) noexcept { this->psource = std::move(_pmem_new); base_t::_set_bound(this->psource->get_bound()); _pmem_new.reset(); }
+#endif
 
 private:
 			object_ptr_t		psource;

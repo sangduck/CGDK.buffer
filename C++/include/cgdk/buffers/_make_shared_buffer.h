@@ -39,7 +39,11 @@ public:
 
 inline _shared_buffer<buffer> _alloc_shared_buffer(std::size_t _size)
 {
+#if defined(_UNREAL)
+	auto temp = MakeShared<memory_general>(_size);
+#else
 	auto temp = std::make_shared<memory_general>(_size);
+#endif
 
 	_shared_buffer<buffer> buf_serialized;
 
