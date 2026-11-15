@@ -163,13 +163,13 @@ public:
 	constexpr self_t			operator + (offset _rhs) const { return self_t{ this->base_t::operator+(_rhs), bound };}
 	constexpr self_t			operator - (offset _rhs) const
 			{
-				_CGD_BUFFER_BOUND_CHECK(_rhs.amount <= this->_get_lower_distance_from_front());
+				_CGD_BUFFER_BOUND_CHECK(_rhs.amount >= 0 && static_cast<std::size_t>(_rhs.amount) <= this->_get_lower_distance_from_front());
 
 				return self_t(base_t{ this->data_ - _rhs.amount, this->size_ + _rhs.amount }, bound);
 			}
 	constexpr self_t			operator+(CGDK::size _rhs) const
 			{
-				_CGD_BUFFER_BOUND_CHECK(_rhs.amount <= static_cast<int64_t>(this->_get_upper_distance_from_end()));
+				_CGD_BUFFER_BOUND_CHECK(_rhs.amount >= 0 && static_cast<std::size_t>(_rhs.amount) <= this->_get_upper_distance_from_end());
 
 				return self_t(base_t{ this->data_, this->size_ + _rhs.amount }, bound);
 			}
@@ -178,7 +178,7 @@ public:
 	constexpr self_t&			operator+=(offset _rhs) { this->base_t::operator+=(_rhs); return *this; }
 	constexpr self_t&			operator-=(offset _rhs)
 			{
-				_CGD_BUFFER_BOUND_CHECK(_rhs.amount <= this->_get_lower_distance_from_front());
+				_CGD_BUFFER_BOUND_CHECK(_rhs.amount >= 0 && static_cast<std::size_t>(_rhs.amount) <= this->_get_lower_distance_from_front());
 
 				this->data_ -= _rhs.amount;
 				this->size_ += _rhs.amount;
@@ -187,7 +187,7 @@ public:
 			}
 	constexpr self_t&			operator+=(CGDK::size _rhs)
 			{
-				_CGD_BUFFER_BOUND_CHECK( _rhs.amount <= this->_get_upper_distance_from_end());
+				_CGD_BUFFER_BOUND_CHECK(_rhs.amount >= 0 && static_cast<std::size_t>(_rhs.amount) <= this->_get_upper_distance_from_end());
 
 				this->size_ += _rhs.amount;
 

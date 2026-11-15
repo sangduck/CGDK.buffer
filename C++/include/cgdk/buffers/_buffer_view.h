@@ -154,9 +154,9 @@ public:
 			template <class T>
 	constexpr void			front_to(T& _dest, offset& _pos) const requires(std::is_reference_v<T>)	{ this->_front_general<std::remove_reference_t<std::remove_const_t<T>>>(_dest, _pos.amount);}
 			template <class T = char>
-	constexpr std::basic_string_view<T>	front_text(T _terminal = 0, int64_t _offset = 0) requires(is_string_type<T>::value) { return this->_front_text<T>(_terminal, _offset);}
+	constexpr std::basic_string_view<T>	front_text(T _terminal = 0, int64_t _offset = 0) requires(is_string_type<T>::value) { return this->template _front_text<T>(_terminal, _offset);}
 			template <class T = char>
-	constexpr std::basic_string_view<T>	front_text(CGDK::size _length, int64_t _offset = 0) requires(is_string_type<T>::value) { return this->_front_text_by_length<T>(_length.amount, _offset);}
+	constexpr std::basic_string_view<T>	front_text(CGDK::size _length, int64_t _offset = 0) requires(is_string_type<T>::value) { return this->template _front_text_by_length<T>(_length.amount, _offset);}
 
 	// 6) back
 	constexpr auto				back(int64_t _offset = 0) const			{ return this->_back(_offset);}
@@ -741,7 +741,7 @@ public:
 								_front_text_by_length(size_t _length, int64_t _offset) const
 			{
 				std::basic_string_view<T> dest;
-				this->_front_text_by_length<T>(dest, _length, _offset);
+				this->template _front_text_by_length<T>(dest, _length, _offset);
 				return dest;
 			}
 			template <class T>
@@ -795,7 +795,7 @@ public:
 								_front_string(int64_t& _offset) const
 			{
 				std::basic_string<T> dest;
-				_front_string<T>(dest, _offset);
+				this->template _front_string<T>(dest, _offset);
 				return dest;
 			}
 			template <class T>
