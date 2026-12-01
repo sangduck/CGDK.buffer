@@ -646,19 +646,12 @@ public:
 		if(_length == 0)
 			return base_t(buf_dest, 0);
 	
-		auto buf_src = reinterpret_cast<const uint8_t*>(_buffer);
-		auto buf_src_end = buf_src + _length;
+		_encode_hex(buf_dest, reinterpret_cast<const uint8_t*>(_buffer), _length);
 
-		while(buf_src != buf_src_end)
-		{
-			auto temp = *buf_src++;
-			*buf_dest++ = __hex_to_ascii(temp >> 4);
-			*buf_dest++ = __hex_to_ascii(temp & 0x0f);
-		}
-	
 		this->size_ += size_added;
-	
-		return base_t(buf_dest, size_added);
+
+		// - returns the appended part (it returned the end of the appended part before)
+		return base_t(reinterpret_cast<element_t*>(buf_dest), size_added);
 	}
 
 	template<class T>

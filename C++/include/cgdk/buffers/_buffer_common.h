@@ -20,6 +20,18 @@
 #include <cassert>
 #include <cstdint>
 #include <cstring>
+// - SIMD (x86/x64 only. SSE2 is the baseline of x64. AVX2 only when the compiler targets it)
+#if !defined(CGDK_BUFFER_NO_SIMD)
+	#if defined(__AVX2__)
+		#define _CGDK_BUFFER_SIMD_AVX2
+	#endif
+	#if defined(__SSE2__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2)
+		#define _CGDK_BUFFER_SIMD_SSE2
+	#endif
+	#if defined(_CGDK_BUFFER_SIMD_AVX2) || defined(_CGDK_BUFFER_SIMD_SSE2)
+		#include <immintrin.h>
+	#endif
+#endif
 #include <string>
 #include <string_view>
 #include <vector>
@@ -433,6 +445,124 @@ template <class T> struct is_memcopyable
 							 && !is_struct_serializable_v<T>> {};
 template <class T> struct is_memcopy_able : public is_memcopyable<T> {};
 template <class T> constexpr bool is_memcopy_able_v = is_memcopyable<T>::value;
+
+// 9) text scan / encode helpers
+//    - finds "\r\n" in [_begin, _end). memchr() is vectorized(SSE2/AVX2) by the C runtime.
+//      returns nullptr if not found.
+inline const char* _find_crlf(const char* _begin, const char* _end) noexcept
+{
+	while ((_end - _begin) >= 2)
+	{
+		auto p = static_cast<const char*>(memchr(_begin, '\r', static_cast<std::size_t>(_end - _begin - 1)));
+
+		if (p == nullptr)
+			return nullptr;
+
+		if (p[1] == '\n')
+			return p;
+
+		_begin = p + 1;
+	}
+
+	return nullptr;
+}
+
+//    - binary -> hex text (lower case)
+//      x64/x86(SSE2) : 16 bytes per step with SSE2 (always available on x64. no runtime dispatch needed)
+//                      32 bytes per step with AVX2 if compiled with AVX2 enabled (/arch:AVX2, -mavx2, -march=x86-64-v3...)
+//      others        : 2 bytes table lookup per input byte
+inline constexpr char _hex_pair_table[513] =
+	"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+	"202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f"
+	"404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f"
+	"606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f"
+	"808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f"
+	"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf"
+	"c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf"
+	"e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff";
+
+template <class T>
+inline void _encode_hex(T* _dest, const uint8_t* _src, std::size_t _length) noexcept
+{
+	std::size_t i = 0;
+
+	if constexpr (sizeof(T) == 1)
+	{
+#if defined(_CGDK_BUFFER_SIMD_AVX2)
+		{
+			const __m256i mask_0f = _mm256_set1_epi8(0x0f);
+			const __m256i nine    = _mm256_set1_epi8(9);
+			const __m256i char_0  = _mm256_set1_epi8('0');
+			const __m256i alpha   = _mm256_set1_epi8('a' - '0' - 10);
+
+			for (; i + 32 <= _length; i += 32)
+			{
+				const __m256i v  = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(_src + i));
+				const __m256i hi = _mm256_and_si256(_mm256_srli_epi16(v, 4), mask_0f);
+				const __m256i lo = _mm256_and_si256(v, mask_0f);
+				const __m256i h  = _mm256_add_epi8(_mm256_add_epi8(hi, char_0), _mm256_and_si256(_mm256_cmpgt_epi8(hi, nine), alpha));
+				const __m256i l  = _mm256_add_epi8(_mm256_add_epi8(lo, char_0), _mm256_and_si256(_mm256_cmpgt_epi8(lo, nine), alpha));
+				// - unpack works per 128-bit lane: [h0l0 of lane0 | h0l0 of lane1], [h1l1 of lane0 | h1l1 of lane1]
+				const __m256i x0 = _mm256_unpacklo_epi8(h, l);
+				const __m256i x1 = _mm256_unpackhi_epi8(h, l);
+				_mm256_storeu_si256(reinterpret_cast<__m256i*>(_dest + i * 2),      _mm256_permute2x128_si256(x0, x1, 0x20));
+				_mm256_storeu_si256(reinterpret_cast<__m256i*>(_dest + i * 2 + 32), _mm256_permute2x128_si256(x0, x1, 0x31));
+			}
+		}
+#endif
+#if defined(_CGDK_BUFFER_SIMD_SSE2)
+		{
+			const __m128i mask_0f = _mm_set1_epi8(0x0f);
+			const __m128i nine    = _mm_set1_epi8(9);
+			const __m128i char_0  = _mm_set1_epi8('0');
+			const __m128i alpha   = _mm_set1_epi8('a' - '0' - 10);
+
+			for (; i + 16 <= _length; i += 16)
+			{
+				const __m128i v  = _mm_loadu_si128(reinterpret_cast<const __m128i*>(_src + i));
+				const __m128i hi = _mm_and_si128(_mm_srli_epi16(v, 4), mask_0f);
+				const __m128i lo = _mm_and_si128(v, mask_0f);
+				const __m128i h  = _mm_add_epi8(_mm_add_epi8(hi, char_0), _mm_and_si128(_mm_cmpgt_epi8(hi, nine), alpha));
+				const __m128i l  = _mm_add_epi8(_mm_add_epi8(lo, char_0), _mm_and_si128(_mm_cmpgt_epi8(lo, nine), alpha));
+				_mm_storeu_si128(reinterpret_cast<__m128i*>(_dest + i * 2),      _mm_unpacklo_epi8(h, l));
+				_mm_storeu_si128(reinterpret_cast<__m128i*>(_dest + i * 2 + 16), _mm_unpackhi_epi8(h, l));
+			}
+		}
+#endif
+		for (; i < _length; ++i)
+			memcpy(_dest + i * 2, _hex_pair_table + _src[i] * 2, 2);
+	}
+	else
+	{
+		for (; i < _length; ++i)
+		{
+			_dest[i * 2]     = static_cast<T>(_hex_pair_table[_src[i] * 2]);
+			_dest[i * 2 + 1] = static_cast<T>(_hex_pair_table[_src[i] * 2 + 1]);
+		}
+	}
+}
+
+// 9-1) container helpers for deserialization
+//    - copies '_count' memcpy-able elements into the container.
+//      assign(first, last) copies with memmove directly. resize()+memcpy value-initializes(zero-fills) every element first.
+template <class T>
+inline void _assign_memcopyable(T& _dest, const void* _src, std::size_t _count)
+{
+	using V = typename T::value_type;
+
+	if constexpr (requires (const V* _p) { _dest.assign(_p, _p); })
+	{
+		const auto* p = static_cast<const V*>(_src);
+		_dest.assign(p, p + _count);
+	}
+	else
+	{
+		_dest.resize(_count);
+
+		if (_count != 0)
+			memcpy(&_dest.front(), _src, _count * sizeof(V));
+	}
+}
 
 // 10) ...
 template<class T> struct is_linear_container_tag : public std::false_type {};

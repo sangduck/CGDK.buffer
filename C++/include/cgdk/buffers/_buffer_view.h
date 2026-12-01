@@ -403,29 +403,18 @@ public:
 
 	constexpr std::string_view	_extract_web_modify()
 			{
-				const uint16_t web_terminal = ('\n' << 8) | '\r';
+				auto ptr_begin = reinterpret_cast<char*>(this->data_);
+				auto ptr_now = const_cast<char*>(_find_crlf(ptr_begin, ptr_begin + this->size_));
 
-				auto ptr_begin = (char*)(this->data_);
-				auto ptr_now = ptr_begin;
-				auto ptr_end = ptr_begin + this->size_ - 1;
-				std::string_view result;
+				if (ptr_now == nullptr)
+					return std::string_view();
 
-				for (; ptr_now < ptr_end; ++ptr_now)
-				{
-					if (*reinterpret_cast<uint16_t*>(ptr_now) == web_terminal)
-					{
-						this->data_ = (ptr_now + 2);
-						this->size_ = (ptr_end - ptr_now - 1);
+				this->size_ -= static_cast<size_type>(ptr_now + 2 - ptr_begin);
+				this->data_ = (ptr_now + 2);
 
-						*ptr_now = 0;
+				*ptr_now = 0;
 
-						result = std::string_view(ptr_begin, ptr_now - ptr_begin);
-
-						break;
-					}
-				}
-
-				return result;
+				return std::string_view(ptr_begin, ptr_now - ptr_begin);
 			}
 	constexpr std::string_view _extract_web()
 			{
@@ -436,26 +425,19 @@ public:
 
 	constexpr void _extract_web(std::string_view& _dest)
 			{
-				const uint16_t web_terminal = ('\n' << 8) | '\r';
-
 				auto ptr_begin = reinterpret_cast<char*>(this->data_);
-				auto ptr_now = ptr_begin;
-				auto ptr_end = ptr_begin + this->size_ - 1;
+				auto ptr_now = _find_crlf(ptr_begin, ptr_begin + this->size_);
 
-				for (; ptr_now < ptr_end; ++ptr_now)
+				if (ptr_now == nullptr)
 				{
-					if (*(uint16_t*)ptr_now == web_terminal)
-					{
-						this->data_ = (ptr_now + 2);
-						this->size_ = (ptr_end - ptr_now - 1);
-
-						_dest = std::string_view(ptr_begin, ptr_now - ptr_begin);
-
-						return;
-					}
+					_dest = std::string_view();
+					return;
 				}
 
-				_dest = std::string_view();
+				this->size_ -= static_cast<size_type>(ptr_now + 2 - ptr_begin);
+				this->data_ = const_cast<char*>(ptr_now + 2);
+
+				_dest = std::string_view(ptr_begin, ptr_now - ptr_begin);
 			}
 
 	constexpr std::string_view	_extract_web(char* _buffer, size_type _buffer_size = (size_type(0) - 1))
@@ -470,34 +452,27 @@ public:
 
 				CGDK_ASSERT(_buffer != nullptr, throw std::invalid_argument("_buffer is nullptr [1]"));
 
-				const uint16_t web_terminal = ('\n' << 8) | '\r';
-
 				auto ptr_begin = reinterpret_cast<char*>(this->data_);
-				auto ptr_now = ptr_begin;
-				auto ptr_end = ptr_begin + this->size_ - 1;
+				auto ptr_now = _find_crlf(ptr_begin, ptr_begin + this->size_);
 
-				for (; ptr_now < ptr_end; ++ptr_now)
+				if (ptr_now == nullptr)
 				{
-					if (*(uint16_t*)ptr_now == web_terminal)
-					{
-						size_type str_length = ptr_now - ptr_begin;
-
-						if (str_length > (_buffer_size - 1)) str_length = (_buffer_size - 1);
-
-						memcpy(_buffer, this->data_, str_length);
-
-						*(_buffer + str_length) = 0;
-
-						this->data_ = (ptr_now + 2);
-						this->size_ = (ptr_end - ptr_now - 1);
-
-						_dest = std::string_view(_buffer, str_length);
-
-						return;
-					}
+					_dest = std::string_view();
+					return;
 				}
 
-				_dest = std::string_view();
+				size_type str_length = ptr_now - ptr_begin;
+
+				if (str_length > (_buffer_size - 1)) str_length = (_buffer_size - 1);
+
+				memcpy(_buffer, this->data_, str_length);
+
+				*(_buffer + str_length) = 0;
+
+				this->size_ -= static_cast<size_type>(ptr_now + 2 - ptr_begin);
+				this->data_ = const_cast<char*>(ptr_now + 2);
+
+				_dest = std::string_view(_buffer, str_length);
 			}
 
 			self_t				_extract_bytes(size_type _size, void* _buffer)
@@ -596,23 +571,21 @@ public:
 								_extract_text(std::basic_string_view<T>& _dest, T _wchar_terminal)
 			{
 				auto ptr_begin = reinterpret_cast<T*>(this->data_);
-				auto ptr_now = ptr_begin;
 				auto ptr_end = reinterpret_cast<T*>(this->data_ + this->size_);
 
-				for (; ptr_now < ptr_end; ++ptr_now)
+				// - char_traits<T>::find : memchr/wmemchr (vectorized by the C runtime)
+				auto ptr_now = const_cast<T*>(std::char_traits<T>::find(ptr_begin, static_cast<std::size_t>(ptr_end - ptr_begin), _wchar_terminal));
+
+				if (ptr_now == nullptr)
 				{
-					if (*ptr_now == _wchar_terminal)
-					{
-						this->data_ = (ptr_now + 1);
-						this->size_ = (size_type)ptr_end - (size_type)(ptr_now + 1);
-
-						_dest = std::basic_string_view<T>(ptr_begin, ptr_now - ptr_begin);
-
-						return;
-					}
+					_dest = std::basic_string_view<T>();
+					return;
 				}
 
-				_dest = std::basic_string_view<T>();
+				this->data_ = reinterpret_cast<element_t*>(ptr_now + 1);
+				this->size_ = (size_type)ptr_end - (size_type)(ptr_now + 1);
+
+				_dest = std::basic_string_view<T>(ptr_begin, ptr_now - ptr_begin);
 			}
 			template <class T>
 	constexpr std::enable_if_t<is_string_type<T>::value, std::basic_string_view<T>>
@@ -627,25 +600,22 @@ public:
 								_extract_text(std::basic_string_view<T>& _dest, T _wchar_terminal,  T _wchar_change)
 			{
 				auto ptr_begin = reinterpret_cast<T*>(this->data_);
-				auto ptr_now = ptr_begin;
 				auto ptr_end = reinterpret_cast<T*>(this->data_ + this->size_);
 
-				for (; ptr_now < ptr_end; ++ptr_now)
+				auto ptr_now = const_cast<T*>(std::char_traits<T>::find(ptr_begin, static_cast<std::size_t>(ptr_end - ptr_begin), _wchar_terminal));
+
+				if (ptr_now == nullptr)
 				{
-					if (*ptr_now == _wchar_terminal)
-					{
-						this->data_ = (ptr_now + 1);
-						this->size_ = reinterpret_cast<size_type>(ptr_end) - reinterpret_cast<size_type>(ptr_now + 1);
-
-						*ptr_now = _wchar_change;
-
-						_dest = std::basic_string_view<T>(ptr_begin, ptr_now - ptr_begin);
-
-						return;
-					}
+					_dest = std::basic_string_view<T>();
+					return;
 				}
 
-				_dest = std::basic_string_view<T>();
+				this->data_ = reinterpret_cast<element_t*>(ptr_now + 1);
+				this->size_ = reinterpret_cast<size_type>(ptr_end) - reinterpret_cast<size_type>(ptr_now + 1);
+
+				*ptr_now = _wchar_change;
+
+				_dest = std::basic_string_view<T>(ptr_begin, ptr_now - ptr_begin);
 			}
 
 			template <class T>
@@ -983,9 +953,9 @@ public:
 
 				for (; size_data > 0; size_data--)
 				{
-					auto iter = _dest.emplace(serializer_peek<self_t, typename T::key_type>::_do_peek(*this, offset), typename T::mapped_type());
+					auto iter = _dest.emplace_hint(_dest.end(), serializer_peek<self_t, typename T::key_type>::_do_peek(*this, offset), typename T::mapped_type());
 					
-					serializer_peek<self_t, typename T::mapped_type>::_do_peek(iter.first->second, *this, offset);
+					serializer_peek<self_t, typename T::mapped_type>::_do_peek(iter->second, *this, offset);
 				}
 
 				_offset = offset;
@@ -1012,9 +982,9 @@ public:
 
 				for (; size_data > 0; size_data--)
 				{
-					auto iter = _dest.emplace(serializer_extract<self_t, typename T::key_type>::_do_extract(buf_temp), typename T::mapped_type());
+					auto iter = _dest.emplace_hint(_dest.end(), serializer_extract<self_t, typename T::key_type>::_do_extract(buf_temp), typename T::mapped_type());
 					
-					serializer_extract<self_t, typename T::mapped_type>::_do_extract(iter.first->second, buf_temp);
+					serializer_extract<self_t, typename T::mapped_type>::_do_extract(iter->second, buf_temp);
 				}
 
 				*this = buf_temp;
@@ -1038,9 +1008,9 @@ public:
 
 				for (; size_data > 0; size_data--)
 				{
-					auto iter = _dest.emplace(serializer_extract<self_t, typename T::key_type>::_do_extract(*this), typename T::mapped_type());
+					auto iter = _dest.emplace_hint(_dest.end(), serializer_extract<self_t, typename T::key_type>::_do_extract(*this), typename T::mapped_type());
 
-					serializer_extract<self_t, typename T::mapped_type>::_do_extract(iter.first->second, *this);
+					serializer_extract<self_t, typename T::mapped_type>::_do_extract(iter->second, *this);
 				}
 			}
 
@@ -1063,9 +1033,9 @@ public:
 
 				for (; size_data > 0; size_data--)
 				{
-					auto iter = _dest.emplace(serializer_extract<self_t, typename T::key_type>::_do_extract(*this), typename T::mapped_type());
+					auto iter = _dest.emplace_hint(_dest.end(), serializer_extract<self_t, typename T::key_type>::_do_extract(*this), typename T::mapped_type());
 
-					serializer_extract<self_t, typename T::mapped_type>::_do_extract(iter.first->second, *this);
+					serializer_extract<self_t, typename T::mapped_type>::_do_extract(iter->second, *this);
 				}
 			}
 
@@ -1310,9 +1280,13 @@ public:
 
 				this->_check_container_count<typename T::value_type>(size_data, this->size_);
 
-				_dest.resize(size_data);
+				// - checked above: size_data * sizeof(value_type) <= size_
+				const auto size_bytes = static_cast<size_type>(size_data) * sizeof(typename T::value_type);
 
-				this->_extract_bytes(size_data * sizeof(typename T::value_type), &_dest.front());
+				_assign_memcopyable(_dest, this->data_, static_cast<std::size_t>(size_data));
+
+				this->data_ += size_bytes;
+				this->size_ -= size_bytes;
 			}
 
 			template <class T>
@@ -1645,10 +1619,7 @@ public:
 
 				this->_check_container_count<typename T::value_type>(size_data, this->_get_size_remained(offset));
 
-				_dest.resize(size_data);
-
-				if (size_data > 0)
-					this->_copy_buffer<char>(offset, buffer_base<char>{ static_cast<size_type>(size_data) * sizeof(typename T::value_type), reinterpret_cast<char*>(&_dest.front()) });
+				_assign_memcopyable(_dest, this->data_ + offset, static_cast<std::size_t>(size_data));
 
 				_offset = offset + size_data * sizeof(typename T::value_type);
 			}
