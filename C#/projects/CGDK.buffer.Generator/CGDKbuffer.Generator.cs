@@ -135,6 +135,32 @@ public partial class CGDKbufferGenerator : ISourceGenerator
 		}
 
 		//------------------------------------------------------------------
+		// 1-1) type hash (C++ CGDK::get_type_hash_of<T>()) 를 컴파일 시간에 계산한다.
+		//
+		//      - 생성된 Initialize()에서 TypeHash.RegisterGenerated(...)로 멤버 목록과 hash를 등록한다.
+		//      - 참조하는 CGDK.buffer에 TypeHash.RegisterGenerated가 없으면(이전 버전) 생성하지 않는다.
+		//------------------------------------------------------------------
+		//------------------------------------------------------------------
+		// 1-0) 참조하는 CGDK.buffer가 경계 확인 쓰기(Common.ProcessWrite(ref _ptr, _ptr_bound, value))와
+		//      RegisterGeneratedSerializer를 제공하면 이를 사용한다. (이전 버전이면 기존 코드를 생성한다.)
+		//------------------------------------------------------------------
+		var is_checked_write_supported = (context.Compilation.GetTypeByMetadataName("CGDK.BufferSerializer.Common")?.GetMembers("ProcessWrite").OfType<IMethodSymbol>().Any(x => x.Parameters.Length == 3) ?? false)
+									  && (context.Compilation.GetTypeByMetadataName("CGDK.BufferSerializer.Custom")?.GetMembers("RegisterGeneratedSerializer").Any() ?? false)
+									  && (context.Compilation.GetTypeByMetadataName("CGDK.BufferSerializer.Common")?.GetMembers("CheckRead").Any() ?? false);
+
+		var is_type_hash_supported = context.Compilation.GetTypeByMetadataName("CGDK.BufferSerializer.TypeHash")?.GetMembers("RegisterGenerated").Any() ?? false;
+		if (is_type_hash_supported)
+		{
+			var calculator = new TypeHashCalculator(context.Compilation, list_class_declaration.Concat(list_struct_declaration));
+
+			for (int i = 0; i < list_class_declaration.Count; ++i)
+				list_class_declaration[i] = ProcessCalculateTypeHash(calculator, list_class_declaration[i]);
+
+			for (int i = 0; i < list_struct_declaration.Count; ++i)
+				list_struct_declaration[i] = ProcessCalculateTypeHash(calculator, list_struct_declaration[i]);
+		}
+
+		//------------------------------------------------------------------
 		// 2) Source generation
 		// 
 		//      앞에서 얻어진 CLASS_INFO를 바탕으로 Serailizer class를 생성하는 단계다.
@@ -159,15 +185,15 @@ public partial class CGDKbufferGenerator : ISourceGenerator
 			// - build souce for class
 			foreach (var iter in list_class_declaration)
 			{
-				MakeClassSerializaerSource(ref sb_source_code, iter);   // IBase<T>
-				MakeSerializaerSource_object(ref sb_source_code, iter); // IBaset<object>
+				MakeClassSerializaerSource(ref sb_source_code, iter, is_checked_write_supported);   // IBase<T>
+				MakeSerializaerSource_object(ref sb_source_code, iter, is_checked_write_supported); // IBaset<object>
 			}
 
 			// - build souce for struct 
 			foreach (var iter in list_struct_declaration)
 			{
-				MakeStructSerializaerSource(ref sb_source_code, iter);  // IBase<T>
-				MakeSerializaerSource_object(ref sb_source_code, iter); // IBaset<object>
+				MakeStructSerializaerSource(ref sb_source_code, iter, is_checked_write_supported);  // IBase<T>
+				MakeSerializaerSource_object(ref sb_source_code, iter, is_checked_write_supported); // IBaset<object>
 			}
 
 			// - add source!
@@ -208,18 +234,28 @@ public partial class CGDKbufferGenerator : ISourceGenerator
 			sb_source_code.AppendLine("	public static void Initialize()");
 			sb_source_code.AppendLine("	{");
 
+			// - generated serializers check the buffer bound on every write -> RegisterGeneratedSerializer (no size pre-calculation in Append)
+			var register = is_checked_write_supported ? "RegisterGeneratedSerializer" : "RegisterSerializer";
+
 			// - build souce for registering class serializer
 			foreach (var iter in list_class_declaration)
 			{
-				sb_source_code.AppendLine($"		CGDK.BufferSerializer.Custom.RegisterSerializer<{iter.type_name}>(new {iter.identifier}_serializer());");
-				sb_source_code.AppendLine($"		CGDK.BufferSerializer.Custom.RegisterSerializer<{iter.type_name}>(new {iter.identifier}_object_serializer());");
+				sb_source_code.AppendLine($"		CGDK.BufferSerializer.Custom.{register}<{iter.type_name}>(new {iter.identifier}_serializer());");
+				sb_source_code.AppendLine($"		CGDK.BufferSerializer.Custom.{register}<{iter.type_name}>(new {iter.identifier}_object_serializer());");
 			}
 
 			// - build souce for registering struct serializer
 			foreach (var iter in list_struct_declaration)
 			{
-				sb_source_code.AppendLine($"		CGDK.BufferSerializer.Custom.RegisterSerializer<{iter.type_name}>(new {iter.identifier}_serializer());");
-				sb_source_code.AppendLine($"		CGDK.BufferSerializer.Custom.RegisterSerializer<{iter.type_name}>(new {iter.identifier}_object_serializer());");
+				sb_source_code.AppendLine($"		CGDK.BufferSerializer.Custom.{register}<{iter.type_name}>(new {iter.identifier}_serializer());");
+				sb_source_code.AppendLine($"		CGDK.BufferSerializer.Custom.{register}<{iter.type_name}>(new {iter.identifier}_object_serializer());");
+			}
+
+			// - build souce for registering type hash (member list of the generated serializer + compile time hash)
+			if (is_type_hash_supported)
+			{
+				foreach (var iter in list_class_declaration.Concat(list_struct_declaration))
+					sb_source_code.AppendLine(MakeTypeHashRegisterSource(iter));
 			}
 
 			sb_source_code.AppendLine("	}");
@@ -233,6 +269,84 @@ public partial class CGDKbufferGenerator : ISourceGenerator
 	}
 
 	//------------------------------------------------------------------
+	// 2-1) type hash helpers
+	//------------------------------------------------------------------
+	// - write of a primitive member : bound checked (Common.ProcessWrite(ref _ptr, _ptr_bound, value)) or the previous unchecked code
+	private static string MakeWriteSource(string _type_name, string _value, bool _checked, string _indent)
+	{
+		return _checked
+			? $"{_indent}CGDK.BufferSerializer.Common.ProcessWrite<{_type_name}>(ref _ptr, _ptr_bound, {_value});"
+			: $"{_indent}CGDK.BufferSerializer.Common.ProcessWrite<{_type_name}>(_ptr, {_value}); _ptr += sizeof({_type_name});";
+	}
+
+	// - one remaining size check for a run of consecutive primitive members (read without check after it)
+	private static string MakeRunReadCheckSource(List<MEMBER_INFO> _members, MEMBER_INFO _member, bool _checked, string _indent)
+	{
+		if (_checked == false)
+			return "";
+
+		var index = _members.FindIndex(x => x.identifier == _member.identifier);
+		if (index < 0 || _members[index].type != 2 || (index > 0 && _members[index - 1].type == 2))
+			return "";
+
+		var sizes = new List<string>();
+		for (var i = index; i < _members.Count && _members[i].type == 2; ++i)
+			sizes.Add($"sizeof({_members[i].type_name})");
+
+		var size = string.Join(" + ", sizes);
+		return $"{_indent}CGDK.BufferSerializer.Common.CheckRead(_count, {size}); _count -= {size};\r\n";
+	}
+
+	// - one bound check for a run of consecutive primitive members (written without check after it)
+	private static string MakeRunCheckSource(List<MEMBER_INFO> _members, MEMBER_INFO _member, bool _checked, string _indent)
+	{
+		if (_checked == false)
+			return "";
+
+		var index = _members.FindIndex(x => x.identifier == _member.identifier);
+		if (index < 0 || _members[index].type != 2 || (index > 0 && _members[index - 1].type == 2))
+			return "";
+
+		var sizes = new List<string>();
+		for (var i = index; i < _members.Count && _members[i].type == 2; ++i)
+			sizes.Add($"sizeof({_members[i].type_name})");
+
+		return $"{_indent}CGDK.BufferSerializer.Common.CheckBound(_ptr, _ptr_bound, {string.Join(" + ", sizes)});\r\n";
+	}
+
+	private static OBJECT_INFO ProcessCalculateTypeHash(TypeHashCalculator _calculator, OBJECT_INFO _info)
+	{
+		if (_info.symbol != null && _calculator.TryGetHash64(_info.symbol, out var hash))
+		{
+			_info.has_hash = true;
+			_info.hash = hash;
+		}
+		return _info;
+	}
+
+	private static void MakeTypeHashConstantSource(ref StringBuilder _out, in OBJECT_INFO _info)
+	{
+		if (_info.has_hash == false)
+			return;
+
+		_out.AppendLine($"	/// <summary>type hash (64 bits, C++ CGDK::get_type_hash_of&lt;T, uint64_t&gt;())</summary>");
+		_out.AppendLine($"	public const ulong TYPE_HASH64 = 0x{_info.hash:x16}UL;");
+		_out.AppendLine($"	/// <summary>type hash (32 bits, C++ CGDK::get_type_hash_of&lt;T&gt;())</summary>");
+		_out.AppendLine($"	public const uint TYPE_HASH = 0x{(uint)(_info.hash ^ (_info.hash >> 32)):x8}U;");
+	}
+
+	private static string MakeTypeHashRegisterSource(in OBJECT_INFO _info)
+	{
+		var type_name = (_info.symbol != null) ? GetTypeofName(_info.symbol) : _info.type_name;
+		var members = (_info.list_member_node_info.Count == 0)
+			? "global::System.Type.EmptyTypes"
+			: "new global::System.Type[] { " + string.Join(", ", _info.list_member_node_info.Select(x => $"typeof({GetTypeofName(x.type_symbol)})")) + " }";
+		var hash = _info.has_hash ? $", {_info.identifier}_serializer.TYPE_HASH64" : "";
+
+		return $"		CGDK.BufferSerializer.TypeHash.RegisterGenerated(typeof({type_name}), {(_info.is_class ? "true" : "false")}, {members}{hash});";
+	}
+
+	//------------------------------------------------------------------
 	// 3. definitions (struct)
 	//------------------------------------------------------------------
 	// 1) MEMBER에 대한 정보 (CLASS_INFO에서 사용)
@@ -241,6 +355,7 @@ public partial class CGDKbufferGenerator : ISourceGenerator
 		public int type;			// MEBER의 type 정보.(0:not_assigned, 1:value_type, 2:value_type_but_assign, 3:reference type)
 		public string type_name;	// type의 문자열 이름(int, char, long, string, ...)
 		public string identifier;   // 멤버 변수명
+		public ITypeSymbol type_symbol; // 멤버의 type (type hash 계산용)
 	}
 
 	// 2) class 정보
@@ -249,6 +364,10 @@ public partial class CGDKbufferGenerator : ISourceGenerator
 		public string type_name;	// 클래스의 type 문자열 이름(namespace까지 포함)
 		public string identifier;	// serializer class의 이름으로 사용될 별명(클래스명인 만큼 고유할 필요가 있다.)
 		public List<MEMBER_INFO> list_member_node_info;
+		public INamedTypeSymbol symbol;	// type (type hash 계산용)
+		public bool is_class;		// class면 true, struct면 false
+		public bool has_hash;		// 컴파일 시간에 type hash를 계산했는가?
+		public ulong hash;			// type hash (64 bits, C++ get_type_hash_of<T, uint64_t>())
 	}
 
 
@@ -341,6 +460,7 @@ public partial class CGDKbufferGenerator : ISourceGenerator
 			member_node_info.type_name = x.Type.ToString();
 			member_node_info.type = get_field_type(x.Type);
 			member_node_info.identifier = x.Name;
+			member_node_info.type_symbol = x.Type;
 		}
 		// 2-2) property형일 경우
 		else if (_member is IPropertySymbol y)
@@ -388,6 +508,7 @@ public partial class CGDKbufferGenerator : ISourceGenerator
 			member_node_info.type_name = y.Type.ToString();
 			member_node_info.type = get_field_type(y.Type);
 			member_node_info.identifier = y.Name;
+			member_node_info.type_symbol = y.Type;
 		}
 
 		// return) 
@@ -473,6 +594,8 @@ public partial class CGDKbufferGenerator : ISourceGenerator
 
 			// 4) make full typ name string and identifier name
 			class_info.type_name = type_info.ToString();
+			class_info.symbol = type_info;
+			class_info.is_class = true;
 			class_info.identifier = iter.Identifier.ToString() + iter.GetHashCode().ToString();
 
 			// 5) make 'member_node_info' list
@@ -598,6 +721,8 @@ public partial class CGDKbufferGenerator : ISourceGenerator
 
 			// 4) make full typ name string and identifier name
 			struct_info.type_name = type_info.ToString();
+			struct_info.symbol = type_info;
+			struct_info.is_class = false;
 			struct_info.identifier = iter.Identifier.ToString() + iter.GetHashCode().ToString();
 
 			// 5) make 'member_node_info' list
@@ -636,11 +761,12 @@ public partial class CGDKbufferGenerator : ISourceGenerator
 	//
 	//------------------------------------------------------------------
 	// class용 'serializer class' source 작성하기
-	private static void MakeClassSerializaerSource(ref StringBuilder _out, in OBJECT_INFO _class_info)
+	private static void MakeClassSerializaerSource(ref StringBuilder _out, in OBJECT_INFO _class_info, bool _checked)
 	{
 		// 1) serializer class header
 		_out.AppendLine($"public class {_class_info.identifier}_serializer : CGDK.BufferSerializer.IBase<{_class_info.type_name}>");
 		_out.AppendLine("{");
+		MakeTypeHashConstantSource(ref _out, _class_info);
 		_out.AppendLine("#nullable enable");
 
 		// 2) member fucntion 'ProcessAppend'
@@ -650,8 +776,7 @@ public partial class CGDKbufferGenerator : ISourceGenerator
 		// - null object check
 		_out.AppendLine("		if(_object == null)");
 		_out.AppendLine("		{");
-		_out.AppendLine("			CGDK.BufferSerializer.Common.ProcessWrite<int>(_ptr, -1);");
-		_out.AppendLine("			_ptr += sizeof(int);");
+		_out.AppendLine(MakeWriteSource("int", "-1", _checked, "			"));
 		_out.AppendLine("			return;");
 		_out.AppendLine("		}");
 		_out.AppendLine("");
@@ -662,7 +787,8 @@ public partial class CGDKbufferGenerator : ISourceGenerator
 			// - primitive type
 			if (iter_member.type == 2)
 			{
-				_out.AppendLine($"		CGDK.BufferSerializer.Common.ProcessWrite<{iter_member.type_name}>(_ptr, _object.{iter_member.identifier}); _ptr += sizeof({iter_member.type_name});");
+				_out.Append(MakeRunCheckSource(_class_info.list_member_node_info, iter_member, _checked, "		"));
+				_out.AppendLine(MakeWriteSource(iter_member.type_name, $"_object.{iter_member.identifier}", false, "		"));
 			}
 			// -  value type
 			else if (iter_member.type == 1)
@@ -690,6 +816,7 @@ public partial class CGDKbufferGenerator : ISourceGenerator
 			// - value type
 			if (iter_member.type == 2)
 			{
+				_out.Append(MakeRunReadCheckSource(_class_info.list_member_node_info, iter_member, _checked, "		"));
 				_out.AppendLine($"		temp.{iter_member.identifier} = CGDK.BufferSerializer.Common.ProcessRead<{iter_member.type_name}>(_ptr); _ptr += sizeof({iter_member.type_name});");
 				++count_primitive;
 			}
@@ -704,7 +831,7 @@ public partial class CGDKbufferGenerator : ISourceGenerator
 				_out.AppendLine($"		temp.{iter_member.identifier} = serializer_{iter_member.identifier}.ProcessExtract(ref _ptr, ref _count);");
 			}
 		}
-		if (count_primitive != 0)
+		if (count_primitive != 0 && _checked == false)
 		{
 			_out.AppendLine("");
 			_out.Append("		_count -= ");
@@ -753,7 +880,7 @@ public partial class CGDKbufferGenerator : ISourceGenerator
 			// - primitive type
 			if (iter_member.type != 2)
 			{
-				_out.AppendLine($"	 private readonly IBase<{iter_member.type_name}> serializer_{iter_member.identifier} = Get<{iter_member.type_name}>.instance;");
+				_out.AppendLine($"	 private static IBase<{iter_member.type_name}> serializer_{iter_member.identifier} => Get<{iter_member.type_name}>.instance; // lazy (recursive types, registration order)");
 			}
 		}
 
@@ -762,11 +889,12 @@ public partial class CGDKbufferGenerator : ISourceGenerator
 	}
 
 	// struct용 'serializer class' source 작성하기
-	private static void MakeStructSerializaerSource(ref StringBuilder _out, in OBJECT_INFO _struct_info)
+	private static void MakeStructSerializaerSource(ref StringBuilder _out, in OBJECT_INFO _struct_info, bool _checked)
 	{
 		// 1) serializer class header
 		_out.AppendLine($"public class {_struct_info.identifier}_serializer : CGDK.BufferSerializer.IBase<{_struct_info.type_name}>");
 		_out.AppendLine("{");
+		MakeTypeHashConstantSource(ref _out, _struct_info);
 
 		// 2) member fucntion 'ProcessAppend'
 		_out.AppendLine($"	public void ProcessAppend(ref long _ptr, long _ptr_bound, {_struct_info.type_name} _object)");
@@ -777,7 +905,8 @@ public partial class CGDKbufferGenerator : ISourceGenerator
 			// - value type
 			if (iter_member.type == 2)
 			{
-				_out.AppendLine($"		CGDK.BufferSerializer.Common.ProcessWrite<{iter_member.type_name}>(_ptr, _object.{iter_member.identifier}); _ptr += sizeof({iter_member.type_name});");
+				_out.Append(MakeRunCheckSource(_struct_info.list_member_node_info, iter_member, _checked, "		"));
+				_out.AppendLine(MakeWriteSource(iter_member.type_name, $"_object.{iter_member.identifier}", false, "		"));
 			}
 			// -  value type
 			else if (iter_member.type == 1)
@@ -803,6 +932,7 @@ public partial class CGDKbufferGenerator : ISourceGenerator
 			// - value type
 			if (iter_member.type == 2)
 			{
+				_out.Append(MakeRunReadCheckSource(_struct_info.list_member_node_info, iter_member, _checked, "		"));
 				_out.AppendLine($"		temp.{iter_member.identifier} = CGDK.BufferSerializer.Common.ProcessRead<{iter_member.type_name}>(_ptr); _ptr += sizeof({iter_member.type_name});");
 				++count_primitive;
 			}
@@ -817,7 +947,7 @@ public partial class CGDKbufferGenerator : ISourceGenerator
 				_out.AppendLine($"		temp.{iter_member.identifier} = serializer_{iter_member.identifier}.ProcessExtract(ref _ptr, ref _count);");
 			}
 		}
-		if (count_primitive != 0)
+		if (count_primitive != 0 && _checked == false)
 		{
 			_out.AppendLine("");
 			_out.Append("		_count -= ");
@@ -865,7 +995,7 @@ public partial class CGDKbufferGenerator : ISourceGenerator
 			// - primitive type
 			if (iter_member.type != 2)
 			{
-				_out.AppendLine($"	 private readonly IBase<{iter_member.type_name}> serializer_{iter_member.identifier} = Get<{iter_member.type_name}>.instance;");
+				_out.AppendLine($"	 private static IBase<{iter_member.type_name}> serializer_{iter_member.identifier} => Get<{iter_member.type_name}>.instance; // lazy (recursive types, registration order)");
 			}
 		}
 		_out.AppendLine("#nullable disable");
@@ -874,7 +1004,7 @@ public partial class CGDKbufferGenerator : ISourceGenerator
 	}
 
 	// class/struct용 'serializer object class' source 작성하기
-	private static void MakeSerializaerSource_object(ref StringBuilder _out, in OBJECT_INFO _object_info)
+	private static void MakeSerializaerSource_object(ref StringBuilder _out, in OBJECT_INFO _object_info, bool _checked)
 	{
 		// 1) serializer class header
 		_out.AppendLine($"public class {_object_info.identifier}_object_serializer : CGDK.BufferSerializer.IBase<object>");
@@ -888,8 +1018,7 @@ public partial class CGDKbufferGenerator : ISourceGenerator
 		// - null object check
 		_out.AppendLine( "		if(_object == null)");
 		_out.AppendLine( "		{");
-		_out.AppendLine("			CGDK.BufferSerializer.Common.ProcessWrite<int>(_ptr, -1);");
-		_out.AppendLine( "			_ptr += sizeof(int);");
+		_out.AppendLine(MakeWriteSource("int", "-1", _checked, "			"));
 		_out.AppendLine( "			return;");
 		_out.AppendLine( "		}");
 		_out.AppendLine( "");
@@ -901,7 +1030,8 @@ public partial class CGDKbufferGenerator : ISourceGenerator
 			// -  value type
 			if (iter_member.type == 2)
 			{
-				_out.AppendLine($"		CGDK.BufferSerializer.Common.ProcessWrite<{iter_member.type_name}>(_ptr, temp.{iter_member.identifier}); _ptr += sizeof({iter_member.type_name});");
+				_out.Append(MakeRunCheckSource(_object_info.list_member_node_info, iter_member, _checked, "		"));
+				_out.AppendLine(MakeWriteSource(iter_member.type_name, $"temp.{iter_member.identifier}", false, "		"));
 			}
 			// -  value type but assign
 			else if (iter_member.type == 1)
@@ -930,6 +1060,7 @@ public partial class CGDKbufferGenerator : ISourceGenerator
 			// - value type
 			if (iter_member.type == 2)
 			{
+				_out.Append(MakeRunReadCheckSource(_object_info.list_member_node_info, iter_member, _checked, "		"));
 				_out.AppendLine($"		temp.{iter_member.identifier} = CGDK.BufferSerializer.Common.ProcessRead<{iter_member.type_name}>(_ptr); _ptr += sizeof({iter_member.type_name});");
 				++count_primitive;
 			}
@@ -948,7 +1079,7 @@ public partial class CGDKbufferGenerator : ISourceGenerator
 		}
 		_out.AppendLine("	#pragma warning restore 8601");
 
-		if (count_primitive != 0)
+		if (count_primitive != 0 && _checked == false)
 		{
 			_out.AppendLine("");
 			_out.Append("		_count -= ");
@@ -1004,7 +1135,7 @@ public partial class CGDKbufferGenerator : ISourceGenerator
 			// - primitive type
 			if (iter_member.type != 2)
 			{
-				_out.AppendLine($"	 private readonly IBase<{iter_member.type_name}> serializer_{iter_member.identifier} = Get<{iter_member.type_name}>.instance;");
+				_out.AppendLine($"	 private static IBase<{iter_member.type_name}> serializer_{iter_member.identifier} => Get<{iter_member.type_name}>.instance; // lazy (recursive types, registration order)");
 			}
 		}
 

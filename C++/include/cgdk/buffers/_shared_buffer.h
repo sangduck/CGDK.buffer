@@ -16,6 +16,10 @@
 
 namespace CGDK
 {
+// - is _shared_buffer<X> (extract<_shared_buffer<X>>() from a _shared_buffer shares the source instead of copying)
+template <class T> struct _is_shared_buffer : public std::false_type {};
+template <class X> struct _is_shared_buffer<_shared_buffer<X>> : public std::true_type {};
+
 template <class BASE_T = _buffer_view<char>>
 class _shared_buffer : public BASE_T
 {
@@ -75,7 +79,7 @@ public:
 			self_t				clone(CGNEW_DEBUG_INFO_PARAMETERS_WITH_DEFAULT) const { self_t a; a = _mem_alloc(this->size_ CGNEW_DEBUG_INFO_COMMA CGNEW_DEBUG_INFO_PARAMETERS_PASSING); a._append_bytes(this->size_, this->data_); return a;}
 			self_t				clone(size_t _buffer_size CGNEW_DEBUG_INFO_COMMA CGNEW_DEBUG_INFO_PARAMETERS_WITH_DEFAULT) const { if (_buffer_size < this->size_) _buffer_size = this->size_; self_t a; a = _mem_alloc(_buffer_size CGNEW_DEBUG_INFO_COMMA CGNEW_DEBUG_INFO_PARAMETERS_PASSING); a._append_bytes(this->size_, this->data_); return a;}
 		#else
-			void				reserve(std::size_t _size) { if ((this->data_ + _size) <= base_t::get_upper_bound()) return; _change_source(std::make_shared<memory_t>()); }
+			void				reserve(std::size_t _size) { if ((this->data_ + _size) <= base_t::get_upper_bound()) return; _change_source(_alloc_shared_buffer(_size).move_out_source()); }
 			void				resize(std::size_t _new_size) { this->reserve(_new_size); this->size_ = _new_size; }
 			self_t				clone() const { self_t a = _alloc_shared_buffer(this->size_); a._append_bytes(this->size_, this->data_); return a;}
 			self_t				clone(size_t _buffer_size) const { if(_buffer_size < this->size_) _buffer_size = this->size_; self_t a = _alloc_shared_buffer(_buffer_size); a._append_bytes(this->size_, this->data_); return a;}
@@ -97,9 +101,9 @@ public:
 
 	// 2) extract/subtract
 			template <class T>
-	constexpr extr_tr<T>				extract() requires(!std::is_reference_v<T>) { return base_t::template extract<T>();}
+	constexpr extr_tr<T>				extract() requires(!std::is_reference_v<T>) { if constexpr (_is_shared_buffer<std::remove_cv_t<T>>::value) return this->template _extract_shared_buffer<typename std::remove_cv_t<T>::base_t>(); else return base_t::template extract<T>();}
 			template <class T>
-	constexpr void				extract_to(T& _dest) requires(!std::is_reference_v<T>) { base_t::template extract_to<T>(_dest);}
+	constexpr void				extract_to(T& _dest) requires(!std::is_reference_v<T>) { if constexpr (_is_shared_buffer<std::remove_cv_t<T>>::value) _dest = this->template _extract_shared_buffer<typename std::remove_cv_t<T>::base_t>(); else base_t::template extract_to<T>(_dest);}
 			template <class T>
 	constexpr T					extract() requires(std::is_reference_v<T>) { return base_t::template extract<T>();}
 			template <class T>
@@ -175,7 +179,7 @@ public:
 	#if defined(_CGDK)
 			self_t&				operator =  (Imemory* _rhs) noexcept { base_t::operator=(to_base_t<BASE_T>::casting(_rhs)); this->psource = _rhs; return *this;}
 	#endif
-			self_t&				operator =  (const object_ptr_t& _rhs) noexcept { base_t::operator=(to_base_t<BASE_T>::casting(_rhs)); this->psource = _rhs; return *this; }
+			self_t&				operator =  (const object_ptr_t& _rhs) noexcept { base_t::operator=(to_base_t<BASE_T>::casting(_rhs.get())); this->psource = _rhs; return *this; }
 			self_t&				operator =  (object_ptr_t&& _rhs) noexcept { base_t::operator=(to_base_t<BASE_T>::casting(_rhs.get())); this->psource = std::move(_rhs); return *this; }
 	#endif
 
@@ -222,6 +226,8 @@ protected:
 	constexpr void				_change_source(object_ptr_t&& _pmem_new) noexcept { if(this->size_ > 0) { ::memcpy(_pmem_new->data(), this->data_, this->size_);} this->data_ = _pmem_new->data(); _set_source(std::move(_pmem_new)); _pmem_new.reset(); }
 #if defined(_CGDK)
 	constexpr void				_set_source(Imemory* _pmem_new) noexcept { this->psource = _pmem_new; base_t::_set_bound(_pmem_new->get_bound());}
+#else
+	constexpr void				_set_source(const object_ptr_t& _pmem_new) noexcept { this->psource = _pmem_new; base_t::_set_bound(this->psource->get_bound()); }
 #endif
 	constexpr void				_set_source(object_ptr_t&& _pmem_new) noexcept { this->psource = std::move(_pmem_new); base_t::_set_bound(this->psource->get_bound()); _pmem_new.reset(); }
 #endif
@@ -246,6 +252,8 @@ constexpr _shared_buffer<BUFFER_T> _shared_buffer<BASE_T>::_extract_shared_buffe
 
 	auto length = *reinterpret_cast<size_type*>(this->data_);
 
+	_CGD_BUFFER_BOUND_CHECK(length <= this->size_ - sizeof(size_type));
+
 	if(length == 0)
 	{
 		this->_extract_bytes(sizeof(size_type));
@@ -255,7 +263,7 @@ constexpr _shared_buffer<BUFFER_T> _shared_buffer<BASE_T>::_extract_shared_buffe
 	const auto bytes_extract = length + sizeof(size_type);
 	const auto ptr_data = this->data_ + sizeof(size_type);
 
-	buf_temp = _shared_buffer<BUFFER_T>{ BASE_T{ ptr_data, length }, this->psource };
+	buf_temp = _shared_buffer<BUFFER_T>{ BUFFER_T{ _buffer_view<typename BUFFER_T::element_t>(ptr_data, length), buffer_bound{ ptr_data, ptr_data + length } }, this->psource };
 
 	this->_extract_bytes(bytes_extract);
 

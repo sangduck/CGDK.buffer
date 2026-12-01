@@ -13,6 +13,8 @@
     <Compile Include="../unit_test.functional/unit_test_regression.cs" Link="unit_test_regression.cs" />
     <Compile Include="../unit_test.functional/unit_test_coverage.cs" Link="unit_test_coverage.cs" />
     <Compile Include="../unit_test.functional/unit_test_object_coverage.cs" Link="unit_test_object_coverage.cs" />
+    <Compile Include="../unit_test.functional/unit_test_type_hash.cs" Link="unit_test_type_hash.cs" />
+    <Compile Include="../unit_test.functional/unit_test_bounds.cs" Link="unit_test_bounds.cs" />
     <Compile Include="../../projects/buffer.NET/CGDKbuffer.NET.cs" Condition="'$(BufferImplementation)' == 'net'" Link="buffer.cs" />
     <Compile Include="../../projects/buffer.NET.core/CGDKbuffer.NET.cs" Condition="'$(BufferImplementation)' == 'core'" Link="buffer.cs" />
     <Compile Include="../../projects/buffer.NET.framework/CGDK.buffer.NET.framework.cs" Condition="'$(BufferImplementation)' == 'framework'" Link="buffer.cs" />

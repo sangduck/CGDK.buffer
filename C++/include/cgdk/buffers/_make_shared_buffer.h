@@ -75,6 +75,8 @@ constexpr _shared_buffer<BUFFER_T> _buffer_view<ELEM_T>::_extract_shared_buffer(
 	if(length == 0)
 		return buf_temp;
 
+	_CGD_BUFFER_BOUND_CHECK(length <= this->size_);
+
 	buf_temp = alloc_shared_buffer(length);
 
 	buf_temp.append(length, data());

@@ -20,11 +20,33 @@
 #include <cassert>
 #include <cstdint>
 #include <cstring>
+// - SIMD (x86/x64 only. SSE2 is the baseline of x64. AVX2 only when the compiler targets it)
+#if !defined(CGDK_BUFFER_NO_SIMD)
+	#if defined(__AVX2__)
+		#define _CGDK_BUFFER_SIMD_AVX2
+	#endif
+	#if defined(__SSE2__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2)
+		#define _CGDK_BUFFER_SIMD_SSE2
+	#endif
+	#if defined(_CGDK_BUFFER_SIMD_AVX2) || defined(_CGDK_BUFFER_SIMD_SSE2)
+		#include <immintrin.h>
+	#endif
+#endif
 #include <string>
 #include <string_view>
 #include <vector>
 #include <stdexcept>
 #include <type_traits>
+#if defined(__has_include)
+	#if __has_include(<version>)
+		#include <version>
+	#endif
+	#if __has_include(<charconv>)
+		#include <charconv>
+	#endif
+#endif
+#include <array>
+#include <cmath>
 
 // 2) memory
 #include <memory>
@@ -289,17 +311,17 @@ public:
 	constexpr text&	operator=(const std::basic_string_view<T> _rhs) noexcept { p = _rhs; return *this; }
 
 	constexpr bool	operator==(const text& _rhs) const noexcept						{ return p == _rhs.p; }
-	constexpr bool	operator==(const std::basic_string_view<T>& _rhs) const noexcept{ return p == _rhs.p; }
+	constexpr bool	operator==(const std::basic_string_view<T>& _rhs) const noexcept{ return p == _rhs; }
 	constexpr bool	operator!=(const text& _rhs) const noexcept						{ return p != _rhs.p; }
-	constexpr bool	operator!=(const std::basic_string_view<T>& _rhs) const noexcept{ return p != _rhs.p; }
+	constexpr bool	operator!=(const std::basic_string_view<T>& _rhs) const noexcept{ return p != _rhs; }
 	constexpr bool	operator>=(const text& _rhs) const noexcept						{ return p >= _rhs.p; }
-	constexpr bool	operator>=(const std::basic_string_view<T>& _rhs) const noexcept{ return p >= _rhs.p; }
+	constexpr bool	operator>=(const std::basic_string_view<T>& _rhs) const noexcept{ return p >= _rhs; }
 	constexpr bool	operator> (const text& _rhs) const noexcept						{ return p >  _rhs.p; }
-	constexpr bool	operator> (const std::basic_string_view<T>& _rhs) const noexcept{ return p >  _rhs.p; }
+	constexpr bool	operator> (const std::basic_string_view<T>& _rhs) const noexcept{ return p >  _rhs; }
 	constexpr bool	operator<=(const text& _rhs) const noexcept						{ return p <= _rhs.p; }
-	constexpr bool	operator<=(const std::basic_string_view<T>& _rhs) const noexcept{ return p <= _rhs.p; }
+	constexpr bool	operator<=(const std::basic_string_view<T>& _rhs) const noexcept{ return p <= _rhs; }
 	constexpr bool	operator< (const text& _rhs) const noexcept						{ return p <  _rhs.p; }
-	constexpr bool	operator< (const std::basic_string_view<T>& _rhs) const noexcept{ return p <  _rhs.p; }
+	constexpr bool	operator< (const std::basic_string_view<T>& _rhs) const noexcept{ return p <  _rhs; }
 	constexpr 		operator std::basic_string_view<T>() const noexcept				{ return p; }
 public:
 	std::basic_string_view<T>	p;
@@ -433,6 +455,139 @@ template <class T> struct is_memcopyable
 							 && !is_struct_serializable_v<T>> {};
 template <class T> struct is_memcopy_able : public is_memcopyable<T> {};
 template <class T> constexpr bool is_memcopy_able_v = is_memcopyable<T>::value;
+
+// 9) text scan / encode helpers
+//    - finds "\r\n" in [_begin, _end). memchr() is vectorized(SSE2/AVX2) by the C runtime.
+//      returns nullptr if not found.
+inline const char* _find_crlf(const char* _begin, const char* _end) noexcept
+{
+	while ((_end - _begin) >= 2)
+	{
+		auto p = static_cast<const char*>(memchr(_begin, '\r', static_cast<std::size_t>(_end - _begin - 1)));
+
+		if (p == nullptr)
+			return nullptr;
+
+		if (p[1] == '\n')
+			return p;
+
+		_begin = p + 1;
+	}
+
+	return nullptr;
+}
+
+//    - binary -> hex text (lower case)
+//      x64/x86(SSE2) : 16 bytes per step with SSE2 (always available on x64. no runtime dispatch needed)
+//                      32 bytes per step with AVX2 if compiled with AVX2 enabled (/arch:AVX2, -mavx2, -march=x86-64-v3...)
+//      others        : 2 bytes table lookup per input byte
+inline constexpr char _hex_pair_table[513] =
+	"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+	"202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f"
+	"404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f"
+	"606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f"
+	"808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f"
+	"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf"
+	"c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf"
+	"e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff";
+
+template <class T>
+inline void _encode_hex(T* _dest, const uint8_t* _src, std::size_t _length) noexcept
+{
+	std::size_t i = 0;
+
+	if constexpr (sizeof(T) == 1)
+	{
+#if defined(_CGDK_BUFFER_SIMD_AVX2)
+		{
+			const __m256i mask_0f = _mm256_set1_epi8(0x0f);
+			const __m256i nine    = _mm256_set1_epi8(9);
+			const __m256i char_0  = _mm256_set1_epi8('0');
+			const __m256i alpha   = _mm256_set1_epi8('a' - '0' - 10);
+
+			for (; i + 32 <= _length; i += 32)
+			{
+				const __m256i v  = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(_src + i));
+				const __m256i hi = _mm256_and_si256(_mm256_srli_epi16(v, 4), mask_0f);
+				const __m256i lo = _mm256_and_si256(v, mask_0f);
+				const __m256i h  = _mm256_add_epi8(_mm256_add_epi8(hi, char_0), _mm256_and_si256(_mm256_cmpgt_epi8(hi, nine), alpha));
+				const __m256i l  = _mm256_add_epi8(_mm256_add_epi8(lo, char_0), _mm256_and_si256(_mm256_cmpgt_epi8(lo, nine), alpha));
+				// - unpack works per 128-bit lane: [h0l0 of lane0 | h0l0 of lane1], [h1l1 of lane0 | h1l1 of lane1]
+				const __m256i x0 = _mm256_unpacklo_epi8(h, l);
+				const __m256i x1 = _mm256_unpackhi_epi8(h, l);
+				_mm256_storeu_si256(reinterpret_cast<__m256i*>(_dest + i * 2),      _mm256_permute2x128_si256(x0, x1, 0x20));
+				_mm256_storeu_si256(reinterpret_cast<__m256i*>(_dest + i * 2 + 32), _mm256_permute2x128_si256(x0, x1, 0x31));
+			}
+		}
+#endif
+#if defined(_CGDK_BUFFER_SIMD_SSE2)
+		{
+			const __m128i mask_0f = _mm_set1_epi8(0x0f);
+			const __m128i nine    = _mm_set1_epi8(9);
+			const __m128i char_0  = _mm_set1_epi8('0');
+			const __m128i alpha   = _mm_set1_epi8('a' - '0' - 10);
+
+			for (; i + 16 <= _length; i += 16)
+			{
+				const __m128i v  = _mm_loadu_si128(reinterpret_cast<const __m128i*>(_src + i));
+				const __m128i hi = _mm_and_si128(_mm_srli_epi16(v, 4), mask_0f);
+				const __m128i lo = _mm_and_si128(v, mask_0f);
+				const __m128i h  = _mm_add_epi8(_mm_add_epi8(hi, char_0), _mm_and_si128(_mm_cmpgt_epi8(hi, nine), alpha));
+				const __m128i l  = _mm_add_epi8(_mm_add_epi8(lo, char_0), _mm_and_si128(_mm_cmpgt_epi8(lo, nine), alpha));
+				_mm_storeu_si128(reinterpret_cast<__m128i*>(_dest + i * 2),      _mm_unpacklo_epi8(h, l));
+				_mm_storeu_si128(reinterpret_cast<__m128i*>(_dest + i * 2 + 16), _mm_unpackhi_epi8(h, l));
+			}
+		}
+#endif
+		for (; i < _length; ++i)
+			memcpy(_dest + i * 2, _hex_pair_table + _src[i] * 2, 2);
+	}
+	else
+	{
+		for (; i < _length; ++i)
+		{
+			_dest[i * 2]     = static_cast<T>(_hex_pair_table[_src[i] * 2]);
+			_dest[i * 2 + 1] = static_cast<T>(_hex_pair_table[_src[i] * 2 + 1]);
+		}
+	}
+}
+
+// 9-0) reads T from a (possibly misaligned) address
+template <class T>
+[[nodiscard]] constexpr T _read_unaligned(const void* _source) noexcept
+{
+	static_assert(std::is_trivially_copyable_v<T>, "T must be trivially copyable");
+	T value;
+	memcpy(&value, _source, sizeof(T));
+	return value;
+}
+
+// 9-1) container helpers for deserialization
+//    - copies '_count' memcpy-able elements into the container.
+//      assign(first, last) copies with memmove directly. resize()+memcpy value-initializes(zero-fills) every element first.
+template <class T>
+inline void _assign_memcopyable(T& _dest, const void* _src, std::size_t _count)
+{
+	using V = typename T::value_type;
+
+	// - assign(p, p + n) only if _src is aligned for V.
+	//   (a 'const V*' to a misaligned address is not a valid pointer. the library may copy it with
+	//    instructions assuming alignof(V). ex) movaps for an alignas(16) V)
+	if constexpr (requires (const V* _p) { _dest.assign(_p, _p); })
+	{
+		if ((reinterpret_cast<std::uintptr_t>(_src) % alignof(V)) == 0)
+		{
+			const auto* p = static_cast<const V*>(_src);
+			_dest.assign(p, p + _count);
+			return;
+		}
+	}
+
+	_dest.resize(_count);
+
+	if (_count != 0)
+		memcpy(static_cast<void*>(&_dest.front()), _src, _count * sizeof(V));
+}
 
 // 10) ...
 template<class T> struct is_linear_container_tag : public std::false_type {};
@@ -623,14 +778,18 @@ template <class T> constexpr bool is_string_pointer_type_v = is_string_pointer_t
 //-----------------------------------------------------------------------------
 // base
 //-----------------------------------------------------------------------------
+// - '_cgdk_general' : marks the primary templates (serialized as raw bytes by _append_general/_extract_general/_front_general)
+//                     specializations don't have it. (used by fixed_wire_info<T>)
 template<class B, class T, class FLAG = void> class serializer_append
 							{	using TX = std::remove_const_t<T>;
+								public: using _cgdk_general = void;
 								public: using type = TX&;
 								template<class S> constexpr static type _do_append(S& _s, const TX& _data) { return _s.template _append_general<TX> (_data); }
 							};
 template<class B, class T, class FLAG = void> class serializer_extract
 							{	using T_BASE = std::remove_const_t<T>;
 								using TX = typename _buffer_return<typename B::traits, T_BASE>::type;
+								public: using _cgdk_general = void;
 								public: using type = TX&;
 								public: using const_type = const TX&;
 								template<class S> constexpr static type _do_extract(S& _s) { return _s.template _extract_general<TX>(); }
@@ -639,17 +798,29 @@ template<class B, class T, class FLAG = void> class serializer_extract
 template<class B, class T, class FLAG = void> class serializer_peek
 							{	using T_BASE = std::remove_const_t<T>;
 								using TX = typename _buffer_return<typename B::traits, T_BASE>::type;
+								public: using _cgdk_general = void;
 								public: using type = TX&;
 								public: using const_type = const TX&;
 								template<class S> constexpr static type _do_peek(const S& _s, int64_t& _offset) { return _s.template _front_general<TX> (_offset); }
 								template<class D, class S> constexpr static void _do_peek(D& _dest, const S& _s, int64_t& _offset) { return _s.template _front_general<T_BASE> (_dest, _offset); }
 							};
 template<class T, class FLAG = void> class serializer_size_of
-							{	public:
+							{	public: using _cgdk_general = void;
+								public:
 								constexpr static std::size_t  _get_append_size(const T&) { return sizeof(T);}
 								template<class S>
 								constexpr static std::size_t  _get_extract_size(const S& _buffer, int64_t& _offset) { auto size = sizeof(T); if((_buffer.size() - _offset) < size) throw std::exception(); return size;}
 							};
+
+// - mapped value of the element inserted by emplace()
+//   (std::map/unordered_map return pair<iterator, bool>, std::multimap/unordered_multimap return iterator)
+template <class R> constexpr auto& _emplaced_mapped(R& _result) noexcept
+{
+	if constexpr (requires { _result.first->second; })
+		return _result.first->second;
+	else
+		return _result->second;
+}
 
 template<class B, class T> using APPD_t	 = serializer_append<B, std::remove_reference_t<std::remove_const_t<T>>>;
 template<class B, class T> using APPD_tr = typename APPD_t<B, T>::type;
@@ -739,8 +910,8 @@ template<class B, class T, std::size_t N> class serializer_extract<B, T[N], std:
 template<class B, class T, std::size_t N> class serializer_peek<B, T[N], std::enable_if_t<is_string_type_v<T>>>
 							{	using TX = std::remove_const_t<std::remove_pointer_t<T>>;
 								public:	using type = std::basic_string_view<TX>;
-								template<class S> constexpr static type _do_peek(const S& _s, int64_t& _offset) { return _s.template _front_string_view<TX>(); }
-								template<class D, class S> constexpr static void _do_peek(D& _dest, const S& _s, int64_t& _offset) { _s.template _front_string_view<TX>(_dest); }
+								template<class S> constexpr static type _do_peek(const S& _s, int64_t& _offset) { return _s.template _front_string_view<TX>(_offset); }
+								template<class D, class S> constexpr static void _do_peek(D& _dest, const S& _s, int64_t& _offset) { _s.template _front_string_view<TX>(_dest, _offset); }
 							};
 
 // serializer_extract - T[N] & is_string_pointer_type_v<T>
@@ -868,9 +1039,9 @@ template<class B>			class serializer_extract<B, _buffer_view<typename B::element
 							};
 template<class B, class T>	class serializer_peek<B, T, std::enable_if_t<std::is_base_of_v<_buffer_view<typename B::element_t>, T>>>
 							{
-								public:	using type = _buffer_view<typename B::element_t>;
-								template<class S> constexpr static type _do_peek(const S& _s, int64_t& _offset) { S tb =_s + static_cast<std::size_t>(_offset); auto temp = tb.template _extract_buffer<T>(); _offset = tb.data() - _s.data(); return temp;}
-								template<class D, class S> constexpr static void _do_peek(D& _dest, const S& _s, int64_t& _offset) { S tb =_s + static_cast<std::size_t>(_offset); tb.template _extract_buffer<T>(_dest); _offset = tb.data() - _s.data();}
+								public:	using type = std::remove_const_t<T>;
+								template<class S> constexpr static type _do_peek(const S& _s, int64_t& _offset) { S tb =_s + static_cast<std::size_t>(_offset); auto temp = tb.template extract<type>(); _offset = tb.data() - _s.data(); return temp;}
+								template<class D, class S> constexpr static void _do_peek(D& _dest, const S& _s, int64_t& _offset) { S tb =_s + static_cast<std::size_t>(_offset); tb.template extract_to<type>(_dest); _offset = tb.data() - _s.data();}
 							};
 template<class T>	class serializer_size_of<T, std::enable_if_t<is_buffer_type_v<T>>>
 							{
@@ -2068,6 +2239,10 @@ template <>						constexpr std::size_t align_offset_pre<16> (std::size_t _source
 template <>						constexpr std::size_t align_offset_pre<32> (std::size_t _source, std::size_t _add) { auto remained = (_source & 0x1f); return (remained == 0 || (32 - remained) >= _add) ? _source : ((_source & (~0x1f)) + 32);}
 template <>						constexpr std::size_t align_offset_pre<64> (std::size_t _source, std::size_t _add) { auto remained = (_source & 0x3f); return (remained == 0 || (64 - remained) >= _add) ? _source : ((_source & (~0x3f)) + 64);}
 
+// - offset of the next member of an aggregate: aligned to the alignment of the member itself (same as the compiler's layout)
+//   ex) struct { char a; short b; int c; } -> b is at 2 (align_offset_pre<4>(1, 2) gives 1, which reads b from a wrong address)
+template <class TYPE>			constexpr std::size_t align_offset_member(std::size_t _source) noexcept { constexpr std::size_t a = alignof(TYPE); return (_source + (a - 1)) & ~(a - 1); }
+
 namespace reflection
 {
 	// - any construct
@@ -2121,7 +2296,12 @@ constexpr std::size_t constexpr_field_count = std::integral_constant<std::size_t
 // functions
 //-----------------------------------------------------------------------------
 template <class T>
-constexpr std::basic_string<T>	_float_to_string(double _value);
+inline std::basic_string<T>	_float_to_string(double _value)
+{
+	// - char8_t, char16_t, char32_t : widened from std::to_string()
+	const auto temp = std::to_string(_value);
+	return std::basic_string<T>(temp.begin(), temp.end());
+}
 template <>
 inline std::basic_string<char> _float_to_string<char>(double _value)
 {
@@ -2308,6 +2488,252 @@ namespace reflection
 
 	template <class T>
 	using member_types_t = typename member_types_impl<T, std::make_index_sequence<constexpr_field_count<T>>>::type;
+}
+
+//-----------------------------------------------------------------------------
+//   fixed_wire_info<T>
+//
+//  - the serialized size of T doesn't depend on the value of T ('fixed')
+//    1) memcpy-able type serialized by the general(primary) serializer (integer, float, enum, raw struct...)
+//    2) std::array<E, N> of 'fixed' E (COUNT + N elements)
+//    3) struct serializable (ENABLE_STRUCT_SERIALIZABLE) whose members are all 'fixed'
+//  - 'flat' : the serialized bytes are the object representation of T itself (whole memcpy)
+//             (no padding, no bool, no COUNT inside, trivially copyable)
+//  - the wire format is the same as the member-by-member serialization (members packed in order)
+//-----------------------------------------------------------------------------
+struct _fixed_wire_info
+{
+	bool		fixed = false;
+	bool		flat = false;
+	std::size_t	size = 0;
+};
+
+namespace _fixed_wire
+{
+	template <class T> struct is_std_array : public std::false_type {};
+	template <class T, std::size_t N> struct is_std_array<std::array<T, N>> : public std::true_type { using element_type = T; static constexpr std::size_t count = N; };
+
+	// - serialized by the primary templates (not specialized)
+	template <class T> constexpr bool is_general_v = requires
+	{
+		typename serializer_append<buffer, T>::_cgdk_general;
+		typename serializer_extract<buffer_view, T>::_cgdk_general;
+		typename serializer_peek<buffer_view, T>::_cgdk_general;
+		typename serializer_size_of<T>::_cgdk_general;
+	};
+}
+
+template <class T> [[nodiscard]] constexpr _fixed_wire_info _get_fixed_wire_info() noexcept;
+
+template <class T, class... A>
+[[nodiscard]] constexpr _fixed_wire_info _get_fixed_wire_info_members(std::type_identity<_type_list<A...>>) noexcept
+{
+	_fixed_wire_info result{ true, true, 0 };
+	std::size_t offset = 0;
+
+	// - member offset in T : same as append_member_impl (align_offset_member)
+	([&]
+	{
+		constexpr _fixed_wire_info info = _get_fixed_wire_info<std::remove_cvref_t<A>>();
+
+		offset = align_offset_member<A>(offset);
+
+		if (offset != result.size)	// - (padding before the member)
+			result.flat = false;
+
+		result.fixed = result.fixed && info.fixed;
+		result.flat = result.flat && info.flat;
+		result.size += info.size;
+
+		offset += sizeof(A);
+	}(), ...);
+
+	if (result.size != sizeof(T))	// - (padding at the end)
+		result.flat = false;
+
+	if (!result.fixed)
+		result = _fixed_wire_info{};
+
+	return result;
+}
+
+template <class T>
+[[nodiscard]] constexpr _fixed_wire_info _get_fixed_wire_info() noexcept
+{
+	if constexpr (std::is_reference_v<T> || std::is_const_v<T> || std::is_volatile_v<T>)
+	{
+		return _fixed_wire_info{};
+	}
+	else if constexpr (is_struct_serializable_v<T>)
+	{
+		if constexpr (std::is_default_constructible_v<T> && !std::is_polymorphic_v<T> && std::is_aggregate_v<T>)
+		{
+			auto result = _get_fixed_wire_info_members<T>(reflection::member_types_t<T>{});
+
+			if constexpr (!std::is_trivially_copyable_v<T>)
+				result.flat = false;
+
+			return result;
+		}
+		else
+		{
+			return _fixed_wire_info{};
+		}
+	}
+	else if constexpr (_fixed_wire::is_std_array<T>::value)
+	{
+		constexpr auto info = _get_fixed_wire_info<typename _fixed_wire::is_std_array<T>::element_type>();
+
+		if constexpr (info.fixed)
+			return _fixed_wire_info{ true, false, sizeof(COUNT_T) + _fixed_wire::is_std_array<T>::count * info.size };
+		else
+			return _fixed_wire_info{};
+	}
+	else if constexpr (std::is_array_v<T> || std::is_pointer_v<T> || std::is_member_pointer_v<T>)
+	{
+		return _fixed_wire_info{};
+	}
+	else if constexpr (is_memcopyable<T>::value && _fixed_wire::is_general_v<T>)
+	{
+		// - bool : not 'flat' (a byte other than 0/1 must not be copied into a bool)
+		return _fixed_wire_info{ true, !std::is_same_v<T, bool>, sizeof(T) };
+	}
+	else
+	{
+		return _fixed_wire_info{};
+	}
+}
+
+template <class T> constexpr _fixed_wire_info fixed_wire_info_v = _get_fixed_wire_info<std::remove_cv_t<T>>();
+template <class T> constexpr bool is_fixed_wire_v = fixed_wire_info_v<T>.fixed;
+template <class T> constexpr std::size_t fixed_wire_size_v = fixed_wire_info_v<T>.size;
+
+// - writes T (fixed) to _dest. returns the end of the written bytes. (no bound check)
+template <class T> inline char* _write_fixed_wire(char* _dest, const T& _source) noexcept;
+
+template <class... A>
+inline char* _write_fixed_wire_members(char* _dest, const char* _source, std::type_identity<_type_list<A...>>) noexcept
+{
+	std::size_t offset = 0;
+
+	((offset = align_offset_member<A>(offset),
+	  _dest = _write_fixed_wire<std::remove_cvref_t<A>>(_dest, *reinterpret_cast<const std::remove_cvref_t<A>*>(_source + offset)),
+	  offset += sizeof(A)), ...);
+
+	return _dest;
+}
+
+template <class T>
+inline char* _write_fixed_wire(char* _dest, const T& _source) noexcept
+{
+	constexpr auto info = fixed_wire_info_v<T>;
+	static_assert(info.fixed, "T must be fixed size");
+
+	if constexpr (info.flat || std::is_same_v<T, bool>)
+	{
+		memcpy(_dest, &_source, sizeof(T));
+		return _dest + sizeof(T);
+	}
+	else if constexpr (is_struct_serializable_v<T>)
+	{
+		return _write_fixed_wire_members(_dest, reinterpret_cast<const char*>(&_source), reflection::member_types_t<T>{});
+	}
+	else // std::array<E,N>
+	{
+		using E = typename _fixed_wire::is_std_array<T>::element_type;
+		constexpr std::size_t N = _fixed_wire::is_std_array<T>::count;
+
+		const COUNT_T count = static_cast<COUNT_T>(N);
+		memcpy(_dest, &count, sizeof(COUNT_T));
+		_dest += sizeof(COUNT_T);
+
+		if constexpr (fixed_wire_info_v<E>.flat)
+		{
+			memcpy(_dest, _source.data(), sizeof(E) * N);
+			return _dest + sizeof(E) * N;
+		}
+		else
+		{
+			for (const auto& iter : _source)
+				_dest = _write_fixed_wire<E>(_dest, iter);
+
+			return _dest;
+		}
+	}
+}
+
+// - reads T (fixed) from _source into _dest. moves _source. (no bound check)
+//   returns false if the bytes can't be read as T by this fast path
+//   (std::array<E,N> with COUNT != N. the caller must fall back to the member-by-member path)
+template <class T> inline bool _read_fixed_wire(T& _dest, const char*& _source) noexcept;
+
+template <class... A>
+inline bool _read_fixed_wire_members(char* _dest, const char*& _source, std::type_identity<_type_list<A...>>) noexcept
+{
+	std::size_t offset = 0;
+	bool result = true;
+
+	((result = result && (offset = align_offset_member<A>(offset),
+						 _read_fixed_wire<std::remove_cvref_t<A>>(*reinterpret_cast<std::remove_cvref_t<A>*>(_dest + offset), _source))
+			 , offset += sizeof(A)), ...);
+
+	return result;
+}
+
+template <class T>
+inline bool _read_fixed_wire(T& _dest, const char*& _source) noexcept
+{
+	constexpr auto info = fixed_wire_info_v<T>;
+	static_assert(info.fixed, "T must be fixed size");
+
+	if constexpr (std::is_same_v<T, bool>)
+	{
+		uint8_t value;
+		memcpy(&value, _source, 1);
+		_dest = (value != 0);
+		_source += 1;
+		return true;
+	}
+	else if constexpr (info.flat)
+	{
+		memcpy(&_dest, _source, sizeof(T));
+		_source += sizeof(T);
+		return true;
+	}
+	else if constexpr (is_struct_serializable_v<T>)
+	{
+		return _read_fixed_wire_members(reinterpret_cast<char*>(&_dest), _source, reflection::member_types_t<T>{});
+	}
+	else // std::array<E,N>
+	{
+		using E = typename _fixed_wire::is_std_array<T>::element_type;
+		constexpr std::size_t N = _fixed_wire::is_std_array<T>::count;
+
+		COUNT_T count;
+		memcpy(&count, _source, sizeof(COUNT_T));
+
+		if (count != static_cast<COUNT_T>(N))
+			return false;
+
+		_source += sizeof(COUNT_T);
+
+		if constexpr (fixed_wire_info_v<E>.flat)
+		{
+			memcpy(_dest.data(), _source, sizeof(E) * N);
+			_source += sizeof(E) * N;
+			return true;
+		}
+		else
+		{
+			for (auto& iter : _dest)
+			{
+				if (!_read_fixed_wire<E>(iter, _source))
+					return false;
+			}
+
+			return true;
+		}
+	}
 }
 
 // - hash rules

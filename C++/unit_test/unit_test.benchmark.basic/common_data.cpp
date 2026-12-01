@@ -4,6 +4,12 @@
 	#pragma warning(disable:4566)
 #endif
 
+#if defined(_MSC_VER) && !defined(__clang__)
+// - (see do_not_optimize() in pch.h. defined here, out of the translation unit of the benchmarks)
+const volatile void* volatile g_benchmark_sink = nullptr;
+__declspec(noinline) void benchmark_use_pointer(const volatile void* _p) { g_benchmark_sink = _p; }
+#endif
+
 // Declare) Test String
 int	array_int[8] = 
 {

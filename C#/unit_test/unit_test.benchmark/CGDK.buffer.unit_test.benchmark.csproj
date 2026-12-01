@@ -1,0 +1,46 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    BenchmarkDotNet benchmarks : CGDK.buffer vs MemoryPack (net8.0 / net10.0)
+
+    - The CGDK.buffer source (projects/buffer.NET) is compiled into this assembly and the generator is built by
+      generator/CGDK.buffer.unit_test.benchmark.Generator.csproj (links the projects/CGDK.buffer.Generator sources).
+      So building/running this project writes only under this folder (bin/, obj/, BenchmarkDotNet.Artifacts/)
+      and never touches dll\, projects\*\obj or projects\*\bin.
+    - Run : see ReadMe.md (dotnet run, Release, net8.0, filter *)
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Optimize>true</Optimize>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>false</IsTestProject>
+    <RootNamespace>CGDK.Benchmark</RootNamespace>
+    <AssemblyName>CGDK.buffer.unit_test.benchmark</AssemblyName>
+    <!-- CS8981 : lowercase type name 'buffer' / CS1591 : xml doc of the linked library source -->
+    <NoWarn>$(NoWarn);CS8981;CS1591;CS1573;CS1572;CS1574;CS1584;CS1658;CS1587</NoWarn>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <TieredPGO>true</TieredPGO>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- generator project lives in a sub folder : keep its sources out of this assembly -->
+    <Compile Remove="generator/**" />
+    <None Remove="generator/**" />
+    <Compile Remove="BenchmarkDotNet.Artifacts/**" />
+
+    <Compile Include="../../projects/buffer.NET/CGDKbuffer.NET.cs" Link="lib/CGDKbuffer.NET.cs" />
+
+    <ProjectReference Include="generator/CGDK.buffer.unit_test.benchmark.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="BenchmarkDotNet" Version="0.15.8" />
+    <PackageReference Include="MemoryPack" Version="1.22.0" />
+  </ItemGroup>
+
+</Project>

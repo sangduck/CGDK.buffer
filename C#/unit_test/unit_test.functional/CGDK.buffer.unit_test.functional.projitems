@@ -13,5 +13,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)unit_test_regression.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)unit_test_coverage.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)unit_test_object_coverage.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)unit_test_type_hash.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)unit_test_bounds.cs" />
   </ItemGroup>
 </Project>

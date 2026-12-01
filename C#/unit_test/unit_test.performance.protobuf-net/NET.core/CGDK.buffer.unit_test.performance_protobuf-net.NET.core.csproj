@@ -15,7 +15,7 @@
     <PackageReference Include="MSTest.TestAdapter" Version="3.0.4" />
     <PackageReference Include="MSTest.TestFramework" Version="3.0.4" />
     <PackageReference Include="coverlet.collector" Version="6.0.0" />
-    <PackageReference Include="protobuf-net" Version="3.2.26" />
+    <PackageReference Include="protobuf-net" Version="3.4.40" />
   </ItemGroup>
 
   <Import Project="..\CGDK.buffer.unit_test.performance_protobuf-net.projitems" Label="Shared" />

@@ -39,6 +39,41 @@ constexpr void extract_member_impl(T& _dest, _buffer_view<typename B::element_t>
 	_dest = T{ any_constructor_extract<B, I, alignof(T)>{_buf_source}... };
 }
 
+// - fixed size struct (fixed_wire_info<T>) : one bound check, members read at compile time offsets
+//   returns false if the fast path can't read it (nothing consumed)
+template <class T, class S>
+constexpr bool _extract_fixed_struct(T& _dest, S& _source)
+{
+	constexpr std::size_t size = fixed_wire_size_v<T>;
+
+	_CGD_BUFFER_BOUND_CHECK(size <= static_cast<std::size_t>(_source.size()));
+
+	const char* pos = reinterpret_cast<const char*>(_source.data());
+
+	if (!_read_fixed_wire<T>(_dest, pos))
+		return false;
+
+	_source._extract_bytes(size);
+
+	return true;
+}
+template <class T, class S>
+constexpr bool _peek_fixed_struct(T& _dest, const S& _source, int64_t& _offset)
+{
+	constexpr std::size_t size = fixed_wire_size_v<T>;
+
+	_CGD_BUFFER_BOUND_CHECK(_offset >= 0 && static_cast<uint64_t>(_offset) <= static_cast<uint64_t>(_source.size()) && size <= static_cast<std::size_t>(_source.size() - static_cast<std::size_t>(_offset)));
+
+	const char* pos = reinterpret_cast<const char*>(_source.data()) + _offset;
+
+	if (!_read_fixed_wire<T>(_dest, pos))
+		return false;
+
+	_offset += static_cast<int64_t>(size);
+
+	return true;
+}
+
 template<class B, class T>
 class serializer_extract<B, T, std::enable_if_t<is_struct_serializable_v<T>>>
 {
@@ -53,6 +88,14 @@ public:	using type = T;
 
 		static_assert(std::is_default_constructible<T>::value, "'struct_serializable' class must have default constructor (remove constructor)");
 
+		if constexpr (is_fixed_wire_v<T>)
+		{
+			T dest{};
+
+			if (_extract_fixed_struct(dest, _source))
+				return dest;
+		}
+
 		return extract_member_impl<B,T>(_source, std::make_index_sequence<constexpr_field_count<T>>());
 	}
 	template<class D, class S>
@@ -64,6 +107,12 @@ public:	using type = T;
 		static_assert(!std::is_polymorphic<T>::value, "'struct_serializable' class must not be polymorphic (no virtual function)");
 
 		static_assert(std::is_default_constructible<T>::value, "'struct_serializable' class must have default constructor (remove constructor)");
+
+		if constexpr (is_fixed_wire_v<T> && std::is_same_v<D, T>)
+		{
+			if (_extract_fixed_struct(_dest, _source))
+				return;
+		}
 
 		extract_member_impl<B,T>(_dest, _source, std::make_index_sequence<constexpr_field_count<T>>());
 	}
@@ -107,7 +156,7 @@ struct member_size_of
 	constexpr operator Type () const noexcept
 	{
 
-		offset = align_offset_pre<IALIGN>(offset, sizeof(Type));
+		offset = align_offset_member<Type>(offset);
 
 		size_object += get_size_of<std::size_t, std::decay_t<Type>>(*reinterpret_cast<const Type*>(source + offset));
 
@@ -142,6 +191,14 @@ public:	using type = T;
 
 		static_assert(std::is_default_constructible_v<T>, "'is_struct_serializable' class must have default constructor (remove constructor)");
 
+		if constexpr (is_fixed_wire_v<T>)
+		{
+			T dest{};
+
+			if (_peek_fixed_struct(dest, _source, _offset))
+				return dest;
+		}
+
 		return front_member_impl<B, T>(_Sfromt_member_auto_close<S>(_source, _offset), std::make_index_sequence<constexpr_field_count<T>>());
 	}
 	template<class D, class S>
@@ -155,6 +212,12 @@ public:	using type = T;
 		static_assert(is_struct_serializable_v<T>, "T must derive 'is_struct_serializable' class");
 
 		static_assert(std::is_default_constructible_v<T>, "'is_struct_serializable' class must have default constructor (remove constructor)");
+
+		if constexpr (is_fixed_wire_v<T> && std::is_same_v<D, T>)
+		{
+			if (_peek_fixed_struct(_dest, _source, _offset))
+				return;
+		}
 
 		front_member_impl<B, T>(_dest, _Sfromt_member_auto_close<S>(_source, _offset), std::make_index_sequence<constexpr_field_count<T>>());
 	}
@@ -174,7 +237,10 @@ public:
 
 		static_assert(std::is_default_constructible_v<T>, "'struct_serializable' attribute must have default constructor (remove constructor)");
 
-		return size_of_member_impl<T>(reinterpret_cast<const char*>(&_object), std::make_index_sequence<constexpr_field_count<T>>());
+		if constexpr (is_fixed_wire_v<T>)
+			return fixed_wire_size_v<T>;
+		else
+			return size_of_member_impl<T>(reinterpret_cast<const char*>(&_object), std::make_index_sequence<constexpr_field_count<T>>());
 	}
 	template<class S>
 	constexpr static std::size_t  _get_extract_size(const S& _buffer, int64_t& _offset)

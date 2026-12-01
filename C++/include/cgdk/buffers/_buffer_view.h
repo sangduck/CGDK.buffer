@@ -101,7 +101,7 @@ public:
 	constexpr void				swap(self_t& _rhs) noexcept				{ auto a = this->data_; this->data_ = _rhs.data(); _rhs.set_data(a); auto b = this->size(); this->size_ = _rhs.size(); _rhs.set_size(b); }
 	template <class T>
 	constexpr void				copy_from(const _buffer_view<T>& _source) { memcpy(this->data_, _source.data(), _source.size()); this->size_ = _source.size(); }
-	constexpr self_t			split_head(size_type _amount) noexcept	{ if (this->size_ < _amount) _amount = this->size_; self_t p{ this->data_, this->size_ - _amount }; this->data_ += _amount; this->size_ = _amount; return p; }
+	constexpr self_t			split_head(size_type _amount) noexcept	{ if (this->size_ < _amount) _amount = this->size_; self_t p{ this->data_, this->size_ - _amount }; this->data_ += (this->size_ - _amount); this->size_ = _amount; return p; }
 	constexpr self_t			split_tail(size_type _amount) noexcept	{ if (this->size_ < _amount) _amount = this->size_; self_t p{ this->data_ + _amount, this->size_ - _amount }; this->size_ = _amount; return p; }
 
 	// 4) extract/subtract
@@ -121,8 +121,10 @@ public:
 	constexpr auto				extract_string(T* _string, size_type _length_in_words=(size_type(-1))) { return _extract_string_copy(_string, _length_in_words);}
 			template<class... T>
 	constexpr self_t			extract(const std::tuple<T...>& _tuple)	{ auto buf_old = this->data_; _extract_tuple(_tuple); return self_t(buf_old, this->data_ - buf_old);}
+			template <class... T>
+	constexpr self_t			extract(std::tuple<T...>& _tuple)		{ auto buf_old = this->data_; _extract_tuple(_tuple); return self_t(buf_old, this->data_ - buf_old);}
 			template<class... T>
-	constexpr self_t			extract(std::tuple<T...>&& _tuple)		{ auto buf_old = this->data_; _extract_tuple(std::move(_tuple)); return self_t(buf_old, this->data_ - buf_old); }
+	constexpr self_t			extract(std::tuple<T...>&& _tuple)		{ auto buf_old = this->data_; _extract_tuple(_tuple); return self_t(buf_old, this->data_ - buf_old); }
 	constexpr std::string_view	extract_web_modify()					{ return this->_extract_web_modify();}
 			template <class T = char>
 	constexpr std::basic_string_view<T>	extract_text(T _terminal = 0) requires(is_string_type<T>::value)			{ return this->_extract_text(_terminal);}
@@ -154,9 +156,9 @@ public:
 			template <class T>
 	constexpr void			front_to(T& _dest, offset& _pos) const requires(std::is_reference_v<T>)	{ this->_front_general<std::remove_reference_t<std::remove_const_t<T>>>(_dest, _pos.amount);}
 			template <class T = char>
-	constexpr std::basic_string_view<T>	front_text(T _terminal = 0, int64_t _offset = 0) requires(is_string_type<T>::value) { return this->template _front_text<T>(_terminal, _offset);}
+	constexpr std::basic_string_view<T>	front_text(T _terminal = 0, int64_t _offset = 0) const requires(is_string_type<T>::value) { return this->template _front_text<T>(_terminal, _offset);}
 			template <class T = char>
-	constexpr std::basic_string_view<T>	front_text(CGDK::size _length, int64_t _offset = 0) requires(is_string_type<T>::value) { return this->template _front_text_by_length<T>(_length.amount, _offset);}
+	constexpr std::basic_string_view<T>	front_text(CGDK::size _length, int64_t _offset = 0) const requires(is_string_type<T>::value) { return this->template _front_text_by_length<T>(_length.amount, _offset);}
 
 	// 6) back
 	constexpr auto				back(int64_t _offset = 0) const			{ return this->_back(_offset);}
@@ -290,7 +292,8 @@ public:
 
 				auto size_string = length_string * sizeof(T);
 
-				if (size_string >= _length_in_words)
+				// - _length_in_words is in words (T), length_string includes the terminating NUL
+				if (static_cast<size_type>(length_string) > _length_in_words)
 					throw std::length_error("_buffer_view size is too small!! [5]");
 
 				auto p = reinterpret_cast<const T*>(this->data_ + sizeof(COUNT_T));
@@ -316,44 +319,28 @@ public:
 			}
 
 			template<class T>
-	constexpr std::enable_if_t<!_is_own_ptr_serializable<T>() && !std::is_base_of_v<Ibuffer_serializable, T>, void>
-								_extract_tuple(std::tuple<T>& _dest)
+	constexpr void				_extract_tuple_element(T& _dest)
 			{
-				std::get<0>(_dest) = this->_extract<std::remove_reference_t<std::remove_cv_t<T>>>();
-			}
-			template<class T>
-	constexpr std::enable_if_t<!_is_own_ptr_serializable<T>() && std::is_base_of_v<Ibuffer_serializable, T> && !is_object_ptr_v<T>, void>
-								_extract_tuple(std::tuple<T>& _dest)
-			{
-				std::get<0>(_dest).serialize_in(*this);
-			}
-			template<class T>
-	constexpr std::enable_if_t<_is_own_ptr_serializable<T>() || (std::is_base_of_v<Ibuffer_serializable, T> && is_object_ptr_v<T>), void>
-								_extract_tuple(std::tuple<T>& _dest)
-			{
-				std::get<0>(_dest)->serialize_in(*this);
-			}
+				using TX = std::remove_cv_t<T>;
 
-			template<class TFIRST, class TSECOND, class... TREST>
-	constexpr std::enable_if_t<!_is_own_ptr_serializable<TFIRST>() && !std::is_base_of_v<Ibuffer_serializable, TFIRST>, void>
-								_extract_tuple(std::tuple<TFIRST, TSECOND, TREST...>& _dest)
-			{
-				std::get<0>(_dest) = this->_extract< std::remove_reference_t<std::remove_cv_t<TFIRST>>>();
-				this->_extract_tuple((std::tuple<TSECOND, TREST...>&)_dest);
+				if constexpr (_is_own_ptr_serializable<TX>() || (std::is_base_of_v<Ibuffer_serializable, TX> && is_object_ptr_v<TX>))
+					_dest->serialize_in(*this);
+				else if constexpr (std::is_base_of_v<Ibuffer_serializable, TX>)
+					_dest.serialize_in(*this);
+				else
+					_dest = this->_extract<TX>();
 			}
-			template<class TFIRST, class TSECOND, class... TREST>
-	constexpr std::enable_if_t<!_is_own_ptr_serializable<TFIRST>() && std::is_base_of_v<Ibuffer_serializable, TFIRST> && !is_object_ptr_v<TFIRST>, void>
-								_extract_tuple(std::tuple<TFIRST, TSECOND, TREST...>& _dest)
+			// - elements are extracted in order (a fold over ',' is evaluated left to right)
+			template<class... T>
+	constexpr void				_extract_tuple(std::tuple<T...>& _dest)
 			{
-				std::get<0>(_dest).serialize_in(*this);
-				this->_extract_tuple((std::tuple<TSECOND, TREST...>&)_dest);
+				std::apply([this](auto&... _element) { (this->_extract_tuple_element(_element), ...); }, _dest);
 			}
-			template<class TFIRST, class TSECOND, class... TREST>
-	constexpr std::enable_if_t<_is_own_ptr_serializable<TFIRST>() || (std::is_base_of_v<Ibuffer_serializable, TFIRST> && is_object_ptr_v<TFIRST>), void>
-								_extract_tuple(std::tuple<TFIRST, TSECOND, TREST...>& _dest)
+			// - const tuple of references (ex: std::tie(a, b))
+			template<class... T>
+	constexpr void				_extract_tuple(const std::tuple<T...>& _dest) requires(std::is_lvalue_reference_v<T> && ...)
 			{
-				std::get<0>(_dest)->serialize_in(*this);
-				this->_extract_tuple((std::tuple<TSECOND, TREST...>&)_dest);
+				std::apply([this](auto&... _element) { (this->_extract_tuple_element(_element), ...); }, _dest);
 			}
 
 			template<class T>
@@ -403,29 +390,18 @@ public:
 
 	constexpr std::string_view	_extract_web_modify()
 			{
-				const uint16_t web_terminal = ('\n' << 8) | '\r';
+				auto ptr_begin = reinterpret_cast<char*>(this->data_);
+				auto ptr_now = const_cast<char*>(_find_crlf(ptr_begin, ptr_begin + this->size_));
 
-				auto ptr_begin = (char*)(this->data_);
-				auto ptr_now = ptr_begin;
-				auto ptr_end = ptr_begin + this->size_ - 1;
-				std::string_view result;
+				if (ptr_now == nullptr)
+					return std::string_view();
 
-				for (; ptr_now < ptr_end; ++ptr_now)
-				{
-					if (*reinterpret_cast<uint16_t*>(ptr_now) == web_terminal)
-					{
-						this->data_ = (ptr_now + 2);
-						this->size_ = (ptr_end - ptr_now - 1);
+				this->size_ -= static_cast<size_type>(ptr_now + 2 - ptr_begin);
+				this->data_ = (ptr_now + 2);
 
-						*ptr_now = 0;
+				*ptr_now = 0;
 
-						result = std::string_view(ptr_begin, ptr_now - ptr_begin);
-
-						break;
-					}
-				}
-
-				return result;
+				return std::string_view(ptr_begin, ptr_now - ptr_begin);
 			}
 	constexpr std::string_view _extract_web()
 			{
@@ -436,26 +412,19 @@ public:
 
 	constexpr void _extract_web(std::string_view& _dest)
 			{
-				const uint16_t web_terminal = ('\n' << 8) | '\r';
-
 				auto ptr_begin = reinterpret_cast<char*>(this->data_);
-				auto ptr_now = ptr_begin;
-				auto ptr_end = ptr_begin + this->size_ - 1;
+				auto ptr_now = _find_crlf(ptr_begin, ptr_begin + this->size_);
 
-				for (; ptr_now < ptr_end; ++ptr_now)
+				if (ptr_now == nullptr)
 				{
-					if (*(uint16_t*)ptr_now == web_terminal)
-					{
-						this->data_ = (ptr_now + 2);
-						this->size_ = (ptr_end - ptr_now - 1);
-
-						_dest = std::string_view(ptr_begin, ptr_now - ptr_begin);
-
-						return;
-					}
+					_dest = std::string_view();
+					return;
 				}
 
-				_dest = std::string_view();
+				this->size_ -= static_cast<size_type>(ptr_now + 2 - ptr_begin);
+				this->data_ = const_cast<char*>(ptr_now + 2);
+
+				_dest = std::string_view(ptr_begin, ptr_now - ptr_begin);
 			}
 
 	constexpr std::string_view	_extract_web(char* _buffer, size_type _buffer_size = (size_type(0) - 1))
@@ -470,34 +439,27 @@ public:
 
 				CGDK_ASSERT(_buffer != nullptr, throw std::invalid_argument("_buffer is nullptr [1]"));
 
-				const uint16_t web_terminal = ('\n' << 8) | '\r';
-
 				auto ptr_begin = reinterpret_cast<char*>(this->data_);
-				auto ptr_now = ptr_begin;
-				auto ptr_end = ptr_begin + this->size_ - 1;
+				auto ptr_now = _find_crlf(ptr_begin, ptr_begin + this->size_);
 
-				for (; ptr_now < ptr_end; ++ptr_now)
+				if (ptr_now == nullptr)
 				{
-					if (*(uint16_t*)ptr_now == web_terminal)
-					{
-						size_type str_length = ptr_now - ptr_begin;
-
-						if (str_length > (_buffer_size - 1)) str_length = (_buffer_size - 1);
-
-						memcpy(_buffer, this->data_, str_length);
-
-						*(_buffer + str_length) = 0;
-
-						this->data_ = (ptr_now + 2);
-						this->size_ = (ptr_end - ptr_now - 1);
-
-						_dest = std::string_view(_buffer, str_length);
-
-						return;
-					}
+					_dest = std::string_view();
+					return;
 				}
 
-				_dest = std::string_view();
+				size_type str_length = ptr_now - ptr_begin;
+
+				if (str_length > (_buffer_size - 1)) str_length = (_buffer_size - 1);
+
+				memcpy(_buffer, this->data_, str_length);
+
+				*(_buffer + str_length) = 0;
+
+				this->size_ -= static_cast<size_type>(ptr_now + 2 - ptr_begin);
+				this->data_ = const_cast<char*>(ptr_now + 2);
+
+				_dest = std::string_view(_buffer, str_length);
 			}
 
 			self_t				_extract_bytes(size_type _size, void* _buffer)
@@ -532,7 +494,11 @@ public:
 			{
 				_CGD_BUFFER_BOUND_CHECK(sizeof(T) <= this->size_);
 
-				_dest = *reinterpret_cast<_buffer_return_t<traits,T>*>(this->data_);
+				// - memcpy : the source can be misaligned for T
+				if constexpr (std::is_trivially_copyable_v<T>)
+					memcpy(static_cast<void*>(&_dest), this->data_, sizeof(T));
+				else
+					_dest = *reinterpret_cast<_buffer_return_t<traits,T>*>(this->data_);
 
 				this->data_ += sizeof(T);
 				this->size_ -= sizeof(T);
@@ -596,23 +562,21 @@ public:
 								_extract_text(std::basic_string_view<T>& _dest, T _wchar_terminal)
 			{
 				auto ptr_begin = reinterpret_cast<T*>(this->data_);
-				auto ptr_now = ptr_begin;
 				auto ptr_end = reinterpret_cast<T*>(this->data_ + this->size_);
 
-				for (; ptr_now < ptr_end; ++ptr_now)
+				// - char_traits<T>::find : memchr/wmemchr (vectorized by the C runtime)
+				auto ptr_now = const_cast<T*>(std::char_traits<T>::find(ptr_begin, static_cast<std::size_t>(ptr_end - ptr_begin), _wchar_terminal));
+
+				if (ptr_now == nullptr)
 				{
-					if (*ptr_now == _wchar_terminal)
-					{
-						this->data_ = (ptr_now + 1);
-						this->size_ = (size_type)ptr_end - (size_type)(ptr_now + 1);
-
-						_dest = std::basic_string_view<T>(ptr_begin, ptr_now - ptr_begin);
-
-						return;
-					}
+					_dest = std::basic_string_view<T>();
+					return;
 				}
 
-				_dest = std::basic_string_view<T>();
+				this->data_ = reinterpret_cast<element_t*>(ptr_now + 1);
+				this->size_ = (size_type)ptr_end - (size_type)(ptr_now + 1);
+
+				_dest = std::basic_string_view<T>(ptr_begin, ptr_now - ptr_begin);
 			}
 			template <class T>
 	constexpr std::enable_if_t<is_string_type<T>::value, std::basic_string_view<T>>
@@ -627,25 +591,22 @@ public:
 								_extract_text(std::basic_string_view<T>& _dest, T _wchar_terminal,  T _wchar_change)
 			{
 				auto ptr_begin = reinterpret_cast<T*>(this->data_);
-				auto ptr_now = ptr_begin;
 				auto ptr_end = reinterpret_cast<T*>(this->data_ + this->size_);
 
-				for (; ptr_now < ptr_end; ++ptr_now)
+				auto ptr_now = const_cast<T*>(std::char_traits<T>::find(ptr_begin, static_cast<std::size_t>(ptr_end - ptr_begin), _wchar_terminal));
+
+				if (ptr_now == nullptr)
 				{
-					if (*ptr_now == _wchar_terminal)
-					{
-						this->data_ = (ptr_now + 1);
-						this->size_ = reinterpret_cast<size_type>(ptr_end) - reinterpret_cast<size_type>(ptr_now + 1);
-
-						*ptr_now = _wchar_change;
-
-						_dest = std::basic_string_view<T>(ptr_begin, ptr_now - ptr_begin);
-
-						return;
-					}
+					_dest = std::basic_string_view<T>();
+					return;
 				}
 
-				_dest = std::basic_string_view<T>();
+				this->data_ = reinterpret_cast<element_t*>(ptr_now + 1);
+				this->size_ = reinterpret_cast<size_type>(ptr_end) - reinterpret_cast<size_type>(ptr_now + 1);
+
+				*ptr_now = _wchar_change;
+
+				_dest = std::basic_string_view<T>(ptr_begin, ptr_now - ptr_begin);
 			}
 
 			template <class T>
@@ -718,20 +679,23 @@ public:
 
 				_CGD_BUFFER_BOUND_CHECK(_offset + sizeof(T) <= this->size_);
 
-				_dest = *this->data<_buffer_return_t<traits, T>>(_offset);
+				if constexpr (std::is_trivially_copyable_v<T>)
+					memcpy(static_cast<void*>(&_dest), this->data_ + _offset, sizeof(T));
+				else
+					_dest = *this->data<_buffer_return_t<traits, T>>(_offset);
 
 				_offset += static_cast<int64_t>(sizeof(T));
 			}
 
 			template <class T = char>
 	constexpr std::enable_if_t<is_string_type<T>::value, std::basic_string_view<T>>
-								_front_text(T _terminal = 0, int64_t _offset = 0)
+								_front_text(T _terminal = 0, int64_t _offset = 0) const
 			{
 				return _buffer_view<ELEM_T>(*this + offset(_offset)). template _extract_text<T>(_terminal);
 			}
 			template <class T = char>
 	constexpr std::enable_if_t<is_string_type<T>::value, void>
-								_front_text(std::basic_string_view<T>& _dest, T _terminal = 0, int64_t _offset = 0)
+								_front_text(std::basic_string_view<T>& _dest, T _terminal = 0, int64_t _offset = 0) const
 			{
 				_buffer_view<ELEM_T>(*this + offset(_offset)).template _extract_text<T>(_dest, _terminal);
 			}
@@ -769,12 +733,20 @@ public:
 				if ((_offset + sizeof(COUNT_T)) > this->size_)
 					throw std::out_of_range("string is too short!! [0]");
 
-				auto length_string = static_cast<size_type>(*reinterpret_cast<const COUNT_T*>(this->data_ + _offset));
+				const auto count_string = _read_unaligned<COUNT_T>(this->data_ + _offset);
 
-				if (length_string < 1)
+				// - 0 and negative lengths are invalid (a negative COUNT_T converted to size_t makes the end position wrap around)
+				if (count_string < 1)
 					throw std::length_error("string is too short!! [1]");
 
+				const auto length_string = static_cast<size_type>(count_string);
+
 				auto pos_begin = _offset + sizeof(COUNT_T);
+
+				_CGD_BUFFER_BOUND_CHECK(length_string <= (this->size_ - pos_begin) / sizeof(T));
+
+				if (length_string > (this->size_ - pos_begin) / sizeof(T))
+					throw std::out_of_range("string is to long!! [2]");
 
 				auto pos_end = pos_begin + length_string * sizeof(T);
 
@@ -783,7 +755,7 @@ public:
 				if (pos_end > this->size_)
 					throw std::out_of_range("string is to long!! [2]");
 
-				if (*reinterpret_cast<const T*>(this->data_ + pos_end - sizeof(T)) != 0)
+				if (_read_unaligned<T>(this->data_ + pos_end - sizeof(T)) != 0)
 					throw std::out_of_range("Invalid string! [3]");
 
 				_offset = static_cast<int64_t>(pos_end);
@@ -807,12 +779,20 @@ public:
 				if ((_offset + sizeof(COUNT_T) + sizeof(T)) > this->size_)
 					throw std::length_error("string is too short!! [0]");
 
-				auto length_string = static_cast<size_type>(*reinterpret_cast<COUNT_T*>(this->data_ + _offset));
+				const auto count_string = _read_unaligned<COUNT_T>(this->data_ + _offset);
 
-				if (length_string < 1)
+				// - 0 and negative lengths are invalid (a negative COUNT_T converted to size_t makes the end position wrap around)
+				if (count_string < 1)
 					throw std::length_error("string is too short!! [1]");
 
+				const auto length_string = static_cast<size_type>(count_string);
+
 				auto pos_begin = _offset + sizeof(COUNT_T);
+
+				_CGD_BUFFER_BOUND_CHECK(length_string <= (this->size_ - pos_begin) / sizeof(T));
+
+				if (length_string > (this->size_ - pos_begin) / sizeof(T))
+					throw std::out_of_range("string is to long!! [2]");
 
 				auto pos_end = pos_begin + length_string * sizeof(T);
 
@@ -821,7 +801,7 @@ public:
 				if (pos_end > this->size_)
 					throw std::out_of_range("string is to long!! [2]");
 
-				if (*reinterpret_cast<const T*>(this->data_ + pos_end - sizeof(T)) != 0)
+				if (_read_unaligned<T>(this->data_ + pos_end - sizeof(T)) != 0)
 					throw std::out_of_range("string is too short!! [3]");
 
 				_offset = static_cast<int64_t>(pos_end);
@@ -843,7 +823,7 @@ public:
 
 				auto ptr_begin = (char*)(this->data_ + _offset);
 				auto ptr_now = ptr_begin;
-				auto ptr_end = ptr_begin + this->size_ - 1;
+				auto ptr_end = (char*)(this->data_) + this->size_ - 1;	// - end of this view (not 'ptr_begin + size_')
 
 				for (; ptr_now < ptr_end; ++ptr_now)
 				{
@@ -875,12 +855,20 @@ public:
 				if (static_cast<uint64_t>(_offset + sizeof(COUNT_T) + sizeof(T)) > this->size_)
 					throw std::length_error("string is too short!! [0]");
 
-				auto length_string = static_cast<size_type>(*reinterpret_cast<const COUNT_T*>(this->data_ + _offset));
+				const auto count_string = _read_unaligned<COUNT_T>(this->data_ + _offset);
 
-				if (length_string < 1)
+				// - 0 and negative lengths are invalid (a negative COUNT_T converted to size_t makes the end position wrap around)
+				if (count_string < 1)
 					throw std::length_error("string is too short!! [1]");
 
+				const auto length_string = static_cast<size_type>(count_string);
+
 				auto pos_begin = _offset + sizeof(COUNT_T);
+
+				_CGD_BUFFER_BOUND_CHECK(length_string <= (this->size_ - pos_begin) / sizeof(T));
+
+				if (length_string > (this->size_ - pos_begin) / sizeof(T))
+					throw std::out_of_range("string is to long!! [2]");
 
 				auto pos_end = pos_begin + length_string * sizeof(T);
 
@@ -889,7 +877,7 @@ public:
 				if (pos_end > this->size_)
 					throw std::out_of_range("string is to long!! [2]");
 
-				if (*reinterpret_cast<const T*>(this->data_ + pos_end - sizeof(T)) != 0)
+				if (_read_unaligned<T>(this->data_ + pos_end - sizeof(T)) != 0)
 					throw std::out_of_range("string is too short!! [3]");
 
 				_offset = static_cast<int64_t>(pos_end);
@@ -922,7 +910,7 @@ public:
 				{
 					auto iter = _dest.emplace(serializer_peek<self_t, typename T::key_type>::_do_peek(*this, offset));
 
-					serializer_peek<self_t, typename T::mapped_type>::_do_peek(iter.first->second, *this, offset);
+					serializer_peek<self_t, typename T::mapped_type>::_do_peek(_emplaced_mapped(iter), *this, offset);
 				}
 
 				_offset = offset;
@@ -954,7 +942,7 @@ public:
 				{
 					auto iter = _dest.emplace(serializer_peek<self_t, typename T::key_type>::_do_peek(*this, offset));
 
-					serializer_peek<self_t, typename T::mapped_type>::_do_peek(iter.first->second , *this, offset);
+					serializer_peek<self_t, typename T::mapped_type>::_do_peek(_emplaced_mapped(iter), *this, offset);
 				}
 
 				_offset = offset;
@@ -983,9 +971,9 @@ public:
 
 				for (; size_data > 0; size_data--)
 				{
-					auto iter = _dest.emplace(serializer_peek<self_t, typename T::key_type>::_do_peek(*this, offset), typename T::mapped_type());
+					auto iter = _dest.emplace_hint(_dest.end(), serializer_peek<self_t, typename T::key_type>::_do_peek(*this, offset), typename T::mapped_type());
 					
-					serializer_peek<self_t, typename T::mapped_type>::_do_peek(iter.first->second, *this, offset);
+					serializer_peek<self_t, typename T::mapped_type>::_do_peek(_emplaced_mapped(iter), *this, offset);
 				}
 
 				_offset = offset;
@@ -1005,16 +993,16 @@ public:
 
 				_buffer_view<ELEM_T> buf_temp = *this;
 
-				auto size_data = buf_temp.template _extract<COUNT_T>();
+				auto size_data = buf_temp._extract_count();
 
 				if (size_data == COUNT_T(-1))
 					return;
 
 				for (; size_data > 0; size_data--)
 				{
-					auto iter = _dest.emplace(serializer_extract<self_t, typename T::key_type>::_do_extract(buf_temp), typename T::mapped_type());
+					auto iter = _dest.emplace_hint(_dest.end(), serializer_extract<self_t, typename T::key_type>::_do_extract(buf_temp), typename T::mapped_type());
 					
-					serializer_extract<self_t, typename T::mapped_type>::_do_extract(iter.first->second, buf_temp);
+					serializer_extract<self_t, typename T::mapped_type>::_do_extract(_emplaced_mapped(iter), buf_temp);
 				}
 
 				*this = buf_temp;
@@ -1031,16 +1019,16 @@ public:
 			{
 				_dest.clear();
 
-				auto size_data = _extract<COUNT_T>();
+				auto size_data = this->_extract_count();
 
 				if (size_data == COUNT_T(-1))
 					return;
 
 				for (; size_data > 0; size_data--)
 				{
-					auto iter = _dest.emplace(serializer_extract<self_t, typename T::key_type>::_do_extract(*this), typename T::mapped_type());
+					auto iter = _dest.emplace_hint(_dest.end(), serializer_extract<self_t, typename T::key_type>::_do_extract(*this), typename T::mapped_type());
 
-					serializer_extract<self_t, typename T::mapped_type>::_do_extract(iter.first->second, *this);
+					serializer_extract<self_t, typename T::mapped_type>::_do_extract(_emplaced_mapped(iter), *this);
 				}
 			}
 
@@ -1056,16 +1044,16 @@ public:
 			{
 				_dest.clear();
 
-				auto size_data = _extract<COUNT_T>();
+				auto size_data = this->_extract_count();
 
 				if (size_data == COUNT_T(-1))
 					return;
 
 				for (; size_data > 0; size_data--)
 				{
-					auto iter = _dest.emplace(serializer_extract<self_t, typename T::key_type>::_do_extract(*this), typename T::mapped_type());
+					auto iter = _dest.emplace_hint(_dest.end(), serializer_extract<self_t, typename T::key_type>::_do_extract(*this), typename T::mapped_type());
 
-					serializer_extract<self_t, typename T::mapped_type>::_do_extract(iter.first->second, *this);
+					serializer_extract<self_t, typename T::mapped_type>::_do_extract(_emplaced_mapped(iter), *this);
 				}
 			}
 
@@ -1081,7 +1069,7 @@ public:
 			{
 				_dest = std::array<T, X>();
 
-				auto size_data = _extract<COUNT_T>();
+				auto size_data = this->_extract_count();
 
 				if (static_cast<size_type>(size_data) > X)
 					throw std::length_error("overflow array size");
@@ -1102,7 +1090,7 @@ public:
 			{
 				_dest.clear();
 
-				auto size_data = this->_extract<COUNT_T>();
+				auto size_data = this->_extract_count();
 
 				if (size_data == COUNT_T(-1))
 					return;
@@ -1122,7 +1110,7 @@ public:
 			{
 				_dest.clear();
 
-				auto size_data = this->_extract<COUNT_T>();
+				auto size_data = this->_extract_count();
 
 				if (size_data == COUNT_T(-1))
 					return;
@@ -1142,10 +1130,21 @@ public:
 			{
 				_dest.clear();
 
-				auto size_data = this->_extract<COUNT_T>();
+				auto size_data = this->_extract_count();
 
 				if (size_data == COUNT_T(-1))
 					return;
+
+				if constexpr (is_fixed_wire_v<typename T::value_type>)
+				{
+					if (size_data > 0 && this->_read_fixed_elements(_dest, size_data, reinterpret_cast<const char*>(this->data_), this->size_))
+					{
+						const auto size_bytes = static_cast<size_type>(size_data) * fixed_wire_size_v<typename T::value_type>;
+						this->data_ += size_bytes;
+						this->size_ -= size_bytes;
+						return;
+					}
+				}
 
 				for (; size_data > 0; size_data--)
 					_dest.emplace(serializer_extract<self_t, typename T::value_type>::_do_extract(*this));
@@ -1162,7 +1161,7 @@ public:
 			{
 				_dest.clear();
 
-				auto size_data = this->_extract<COUNT_T>();
+				auto size_data = this->_extract_count();
 
 				if (size_data == COUNT_T(-1))
 					return;
@@ -1182,7 +1181,7 @@ public:
 			{
 				_dest.clear();
 
-				auto size_data = this->_extract<COUNT_T>();
+				auto size_data = this->_extract_count();
 
 				if (size_data == COUNT_T(-1))
 					return;
@@ -1202,10 +1201,21 @@ public:
 			{
 				_dest.clear();
 
-				auto size_data = this->_extract<COUNT_T>();
+				auto size_data = this->_extract_count();
 
 				if (size_data == COUNT_T(-1))
 					return;
+
+				if constexpr (is_fixed_wire_v<typename T::value_type>)
+				{
+					if (size_data > 0 && this->_read_fixed_elements(_dest, size_data, reinterpret_cast<const char*>(this->data_), this->size_))
+					{
+						const auto size_bytes = static_cast<size_type>(size_data) * fixed_wire_size_v<typename T::value_type>;
+						this->data_ += size_bytes;
+						this->size_ -= size_bytes;
+						return;
+					}
+				}
 
 				for (; size_data > 0; size_data--)
 					_dest.emplace_back(serializer_extract<self_t, typename T::value_type>::_do_extract(*this));
@@ -1222,7 +1232,7 @@ public:
 			{
 				_dest.clear();
 
-				auto size_data = this->_extract<COUNT_T>();
+				auto size_data = this->_extract_count();
 
 				if (size_data == 0 || size_data == COUNT_T(-1))
 					return;
@@ -1246,7 +1256,7 @@ public:
 			{
 				_dest.clear();
 
-				auto size_data = this->_extract<COUNT_T>();
+				auto size_data = this->_extract_count();
 
 				if (size_data == 0 || size_data == COUNT_T(-1))
 					return;
@@ -1273,12 +1283,23 @@ public:
 			{
 				_dest.clear();
 
-				auto size_data = this->_extract<COUNT_T>();
+				auto size_data = this->_extract_count();
 
 				if (size_data == 0 || size_data == COUNT_T(-1))
 					return;
 
 				this->_check_container_count<typename T::value_type>(size_data, this->size_);
+
+				if constexpr (is_fixed_wire_v<typename T::value_type>)
+				{
+					if (size_data > 0 && this->_read_fixed_elements(_dest, size_data, reinterpret_cast<const char*>(this->data_), this->size_))
+					{
+						const auto size_bytes = static_cast<size_type>(size_data) * fixed_wire_size_v<typename T::value_type>;
+						this->data_ += size_bytes;
+						this->size_ -= size_bytes;
+						return;
+					}
+				}
 
 				_dest.reserve(size_data);
 
@@ -1303,16 +1324,20 @@ public:
 			{
 				_dest.clear();
 
-				auto size_data = this->_extract<COUNT_T>();
+				auto size_data = this->_extract_count();
 
 				if (size_data == 0 || size_data == COUNT_T(-1))
 					return;
 
 				this->_check_container_count<typename T::value_type>(size_data, this->size_);
 
-				_dest.resize(size_data);
+				// - checked above: size_data * sizeof(value_type) <= size_
+				const auto size_bytes = static_cast<size_type>(size_data) * sizeof(typename T::value_type);
 
-				this->_extract_bytes(size_data * sizeof(typename T::value_type), &_dest.front());
+				_assign_memcopyable(_dest, this->data_, static_cast<std::size_t>(size_data));
+
+				this->data_ += size_bytes;
+				this->size_ -= size_bytes;
 			}
 
 			template <class T>
@@ -1329,7 +1354,7 @@ public:
 			{
 				_CGD_BUFFER_BOUND_CHECK(this->size_ >= sizeof(COUNT_T));
 
-				auto count_data = *reinterpret_cast<COUNT_T*>(this->data_);
+				auto count_data = _read_unaligned<COUNT_T>(this->data_);
 
 				this->_check_container_count<typename T::value_type>(count_data, this->size_ - sizeof(COUNT_T));
 
@@ -1431,6 +1456,15 @@ public:
 					return;
 				}
 
+				if constexpr (is_fixed_wire_v<typename T::value_type>)
+				{
+					if (size_data > 0 && this->_read_fixed_elements(_dest, size_data, reinterpret_cast<const char*>(this->data_) + offset, this->_get_size_remained(offset)))
+					{
+						_offset = offset + static_cast<int64_t>(static_cast<size_type>(size_data) * fixed_wire_size_v<typename T::value_type>);
+						return;
+					}
+				}
+
 				for (; size_data > 0; size_data--)
 					_dest.emplace(serializer_peek<self_t, typename T::value_type>::_do_peek(*this, offset));
 
@@ -1510,6 +1544,15 @@ public:
 				{
 					_offset = offset;
 					return;
+				}
+
+				if constexpr (is_fixed_wire_v<typename T::value_type>)
+				{
+					if (size_data > 0 && this->_read_fixed_elements(_dest, size_data, reinterpret_cast<const char*>(this->data_) + offset, this->_get_size_remained(offset)))
+					{
+						_offset = offset + static_cast<int64_t>(static_cast<size_type>(size_data) * fixed_wire_size_v<typename T::value_type>);
+						return;
+					}
 				}
 
 				for (; size_data > 0; size_data--)
@@ -1606,6 +1649,15 @@ public:
 
 				this->_check_container_count<typename T::value_type>(size_data, this->_get_size_remained(offset));
 
+				if constexpr (is_fixed_wire_v<typename T::value_type>)
+				{
+					if (size_data > 0 && this->_read_fixed_elements(_dest, size_data, reinterpret_cast<const char*>(this->data_) + offset, this->_get_size_remained(offset)))
+					{
+						_offset = offset + static_cast<int64_t>(static_cast<size_type>(size_data) * fixed_wire_size_v<typename T::value_type>);
+						return;
+					}
+				}
+
 				_dest.reserve(size_data);
 
 				for (; size_data > 0; size_data--)
@@ -1645,10 +1697,7 @@ public:
 
 				this->_check_container_count<typename T::value_type>(size_data, this->_get_size_remained(offset));
 
-				_dest.resize(size_data);
-
-				if (size_data > 0)
-					this->_copy_buffer<char>(offset, buffer_base<char>{ static_cast<size_type>(size_data) * sizeof(typename T::value_type), reinterpret_cast<char*>(&_dest.front()) });
+				_assign_memcopyable(_dest, this->data_ + offset, static_cast<std::size_t>(size_data));
 
 				_offset = offset + size_data * sizeof(typename T::value_type);
 			}
@@ -1697,14 +1746,21 @@ public:
 				if (sizeof(COUNT_T) > this->size_)
 					throw std::length_error("_buffer_view is too short [0]");
 
-				auto length_string = *reinterpret_cast<const COUNT_T*>(this->data_);
+				auto length_string = _read_unaligned<COUNT_T>(this->data_);
 
 				if (length_string == COUNT_T(-1)) return COUNT_T(-1);
 
-				auto size_string = length_string * sizeof(T);
-
-				if (size_string < sizeof(T))
+				// - 0 and negative lengths (other than the null marker -1) are invalid.
+				//   (a negative COUNT_T converted to size_t makes 'length * sizeof(T)' wrap around)
+				if (length_string < 1)
 					throw std::length_error("string is too short!! [1]");
+
+				_CGD_BUFFER_BOUND_CHECK(static_cast<size_type>(length_string) <= (this->size_ - sizeof(COUNT_T)) / sizeof(T));
+
+				if (static_cast<size_type>(length_string) > (this->size_ - sizeof(COUNT_T)) / sizeof(T))
+					throw std::length_error("string is too short!! [2]");
+
+				auto size_string = static_cast<size_type>(length_string) * sizeof(T);
 
 				auto size_data = sizeof(COUNT_T) + size_string;
 
@@ -1713,7 +1769,7 @@ public:
 				if (size_data > this->size_)
 					throw std::length_error("string is too short!! [2]");
 
-				if (*reinterpret_cast<const T*>(this->data_ + size_data - sizeof(T)) != 0)
+				if (_read_unaligned<T>(this->data_ + size_data - sizeof(T)) != 0)
 					throw std::length_error("it's invalid string! [3]");
 
 				return length_string;
@@ -1737,16 +1793,90 @@ public:
 				return this->size_ - static_cast<size_type>(_offset);
 			}
 			// - reads the count of a container at _offset and moves _offset after it.
-			//   bound checked same as the count read by '_extract<COUNT_T>()'
+			//   bound checked same as the count read by '_extract_count()'
 	constexpr COUNT_T			_front_container_count(int64_t& _offset) const
 			{
 				_CGD_BUFFER_BOUND_CHECK(_offset >= 0 && static_cast<uint64_t>(_offset) <= this->size_ && sizeof(COUNT_T) <= this->size_ - static_cast<size_type>(_offset));
 
-				auto count = *reinterpret_cast<const COUNT_T*>(this->data_ + _offset);
+				auto count = _read_unaligned<COUNT_T>(this->data_ + _offset);
 
 				_offset += static_cast<int64_t>(sizeof(COUNT_T));
 
 				return count;
+			}
+			// - reads the count of a container and moves the front (same as '_extract<COUNT_T>()' by value)
+	constexpr COUNT_T			_extract_count()
+			{
+				_CGD_BUFFER_BOUND_CHECK(sizeof(COUNT_T) <= this->size_);
+
+				auto count = _read_unaligned<COUNT_T>(this->data_);
+
+				this->data_ += sizeof(COUNT_T);
+				this->size_ -= sizeof(COUNT_T);
+
+				return count;
+			}
+			// - reads _count elements of fixed size (fixed_wire_info<V>) from _source into _dest
+			//   one bound check for all the elements ('_count * size' <= _size_remained)
+			//   returns false if the fast path can't read them (_dest is cleared, the caller reads them one by one)
+			template <class T>
+	constexpr bool				_read_fixed_elements(T& _dest, COUNT_T _count, const char* _source, size_type _size_remained) const
+			{
+				using V = typename T::value_type;
+
+				constexpr std::size_t size_element = fixed_wire_size_v<V>;
+
+				if constexpr (size_element != 0)
+				{
+					_CGD_BUFFER_BOUND_CHECK(_count >= 0 && static_cast<size_type>(_count) <= _size_remained / size_element);
+				}
+
+				if constexpr (requires { _dest.resize(std::size_t()); _dest.data(); } && !std::is_same_v<V, bool>)
+				{
+					_dest.resize(static_cast<std::size_t>(_count));
+
+					auto* ptr = _dest.data();
+
+					for (COUNT_T i = 0; i < _count; ++i)
+					{
+						if (!_read_fixed_wire<V>(ptr[i], _source))
+						{
+							_dest.clear();
+							return false;
+						}
+					}
+				}
+				else
+				{
+					for (COUNT_T i = 0; i < _count; ++i)
+					{
+						// - (list, deque : read into the new element. faster than a temporary on GCC -O3)
+						if constexpr (requires { _dest.emplace_back(); _dest.back(); })
+						{
+							_dest.emplace_back();
+
+							if (!_read_fixed_wire<V>(_dest.back(), _source))
+							{
+								_dest.clear();
+								return false;
+							}
+						}
+						else
+						{
+							V value{};
+
+							if (!_read_fixed_wire<V>(value, _source))
+							{
+								_dest.clear();
+								return false;
+							}
+
+							_dest.emplace(std::move(value));
+						}
+					}
+				}
+
+				return true;
 			}
 			template <class T>
 			void				_copy_buffer(int64_t _offset, buffer_base<T> _dest) const
@@ -1776,13 +1906,13 @@ constexpr _buffer_view<T> to_buffer_view(std::basic_string_view<T> _string)
 template <class T, std::size_t N>
 constexpr _buffer_view<T> to_buffer_view(T(&_memory)[N])
 {
-	return _buffer_view<T>{ typename _buffer_view<T>::base_t{ _memory }};
+	return _buffer_view<T>{ typename _buffer_view<T>::base_t{ N, _memory }};	// - buffer_base is { size_, data_ }
 }
 
 template <class T, std::size_t N>
 constexpr _buffer_view<T> to_buffer_view(T(&_memory)[N], std::size_t _size)
 {
-	return _buffer_view<T>{ typename _buffer_view<T>::base_t{ _memory, _size }};
+	return _buffer_view<T>{ typename _buffer_view<T>::base_t{ _size, _memory }};
 }
 
 

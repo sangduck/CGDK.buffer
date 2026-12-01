@@ -78,6 +78,9 @@
     <ClCompile Include="test_shared_buffer.cpp" />
     <ClCompile Include="test_regression.cpp" />
     <ClCompile Include="test_coverage.cpp" />
+    <ClCompile Include="test_coverage_extra.cpp" />
+    <ClCompile Include="test_review.cpp" />
+    <ClCompile Include="test_perf_r12160.cpp" />
     <ClCompile Include="test_header_buffer.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="test_header_shared_buffer.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
   </ItemGroup>

@@ -163,6 +163,7 @@ namespace UnitTest_Performance_Protobuf
 		#endif
 		};
 
+		[ProtoContract]
 		class TEST_Y
 		{
 			[ProtoMember(1)]

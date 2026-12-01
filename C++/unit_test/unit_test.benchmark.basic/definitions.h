@@ -42,6 +42,31 @@ struct TEST_PRIMITIVE
 	double		value_6;
 };
 
+// - same members as TEST_PRIMITIVE, serialized member by member (ENABLE_STRUCT_SERIALIZABLE)
+struct TEST_PRIMITIVE_SERIALIZABLE
+{
+	ENABLE_STRUCT_SERIALIZABLE
+
+	int32_t		value_1;
+	uint32_t	value_2;
+	int64_t		value_3;
+	uint64_t	value_4;
+	float		value_5;
+	double		value_6;
+};
+
+// - fixed size members with padding (char after int, bool)
+struct TEST_FIXED_PADDED
+{
+	ENABLE_STRUCT_SERIALIZABLE
+
+	int32_t		id;
+	char		kind;
+	int64_t		time;
+	bool		enable;
+	double		value;
+};
+
 struct FOO
 {
 	ENABLE_STRUCT_SERIALIZABLE

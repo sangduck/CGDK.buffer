@@ -9,12 +9,12 @@ public:
 	template<class S>
 	constexpr static type _do_extract(S& _s)
 	{
-		return S::template _extract_basic_buffer<T>(_s);
+		return _s.template _extract_basic_buffer<T>();
 	}
 	template<class D, class S>
 	constexpr static void _do_extract(D& _dest, S& _s)
 	{
-		S::template _extract_basic_buffer<T>(_dest, _s);
+		_dest = _s.template _extract_basic_buffer<T>();
 	}
 };
 
@@ -31,34 +31,7 @@ public:
 	template<class D, class S>
 	constexpr static void _do_extract(D& _dest, S& _s)
 	{
-		_s.template _extract_shared_buffer<T>(_dest);
-	}
-};
-
-template<class B, class T>
-class serializer_peek<B, _basic_buffer<T>>
-{
-public:
-	using type = _basic_buffer<T>;
-	template<class S>
-	constexpr static type _do_peek(const S& _s, int64_t& _offset)
-	{
-		S temp_buffer = _s + static_cast<std::size_t>(_offset);
-
-		auto temp = S::_extract_buffer(temp_buffer);
-
-		_offset = (int64_t)(temp_buffer.data() - _s.data());
-
-		return temp;
-	}
-	template<class D, class S>
-	constexpr static void _do_peek(D& _dest, const S& _s, int64_t& _offset)
-	{
-		S temp_buffer = _s + static_cast<std::size_t>(_offset);
-
-		_dest = S::_extract_buffer(temp_buffer);
-
-		_offset = (int64_t)(temp_buffer.data() - _s.data());
+		_dest = _s.template _extract_shared_buffer<T>();
 	}
 };
 
@@ -75,33 +48,6 @@ public:
 	{
 		CGDK_ASSERT(false);
 		return 0;
-	}
-};
-
-template<class B, class T>
-class serializer_peek<B, _buffer_view<T>>
-{
-public:
-	using type = _buffer_view<T>;
-	template<class S>
-	constexpr static type _do_peek(const S& _s, int64_t& _offset)
-	{
-		S temp_buffer = _s + static_cast<std::size_t>(_offset);
-
-		auto temp = temp_buffer._extract_buffer();
-
-		_offset = (int64_t)(temp_buffer.data() - _s.data());
-
-		return temp;
-	}
-	template<class D, class S>
-	constexpr static void _do_peek(D& _dest, const S& _s, int64_t& _offset)
-	{
-		S temp_buffer = _s + static_cast<std::size_t>(_offset);
-
-		_dest = temp_buffer._extract_buffer();
-
-		_offset = (int64_t)(temp_buffer.data() - _s.data());
 	}
 };
 
@@ -124,46 +70,61 @@ public:
 template <class T>
 bool validate_message(const T* _buffers, std::size_t _count)
 {
-
 	std::size_t	iTotalLength = 0;
 
 	for (std::size_t i = 0; i < _count; ++i)
 		iTotalLength += _buffers[i].size();
+
+	if (iTotalLength == 0)
+		return true;
 
 	std::size_t	idx_buffer = 0;
 	const_buffer_view temp_buf = _buffers[idx_buffer];
 
 	while (iTotalLength != 0)
 	{
-		CGDK_ASSERT(idx_buffer <= _count);
-		if (idx_buffer > _count) return false;
-
-		int32_t	message_size = *temp_buf.data<int32_t>();
-
-		CGDK_ASSERT(message_size != 0);
-		if (message_size == 0) return false;
-
-		CGDK_ASSERT(message_size <= static_cast<int32_t>(iTotalLength));
-		if (message_size > static_cast<int32_t>(iTotalLength)) return false;
-
-		iTotalLength -= message_size;
-
-		CGDK_ASSERT(iTotalLength >= 0);
-		if (iTotalLength < 0) return false;
-
-		while (message_size >= temp_buf.size<int32_t>())
+		while (temp_buf.empty())
 		{
-			message_size -= temp_buf.size<int32_t>();
-
 			++idx_buffer;
-
-			if (message_size == 0)
-				break;
 
 			CGDK_ASSERT(idx_buffer < _count);
 			if (idx_buffer >= _count) return false;
 
 			temp_buf = _buffers[idx_buffer];
+		}
+
+		CGDK_ASSERT(temp_buf.size() >= sizeof(int32_t));
+		if (temp_buf.size() < sizeof(int32_t)) return false;
+
+		int32_t	message_size = *temp_buf.data<int32_t>();
+
+		CGDK_ASSERT(message_size > 0);
+		if (message_size <= 0) return false;
+
+		CGDK_ASSERT(static_cast<std::size_t>(message_size) <= iTotalLength);
+		if (static_cast<std::size_t>(message_size) > iTotalLength) return false;
+
+		iTotalLength -= static_cast<std::size_t>(message_size);
+
+		while (static_cast<std::size_t>(message_size) >= temp_buf.size())
+		{
+			message_size -= temp_buf.size<int32_t>();
+
+			++idx_buffer;
+
+			if (idx_buffer >= _count)
+			{
+				CGDK_ASSERT(message_size == 0);
+				if (message_size != 0) return false;
+
+				temp_buf = const_buffer_view();
+				break;
+			}
+
+			temp_buf = _buffers[idx_buffer];
+
+			if (message_size == 0)
+				break;
 		}
 
 		temp_buf.add_data(message_size);
@@ -183,7 +144,7 @@ struct any_constructor_append
 	template <class Type>
 	constexpr operator Type () const
 	{
-		offset = align_offset_pre<IALIGN>(offset, sizeof(Type));
+		offset = align_offset_member<Type>(offset);
 
 		buf_dest.append<std::decay_t<Type>>(*reinterpret_cast<const Type*>(source + offset));
 
@@ -224,10 +185,22 @@ public:
 
 		static_assert(std::is_default_constructible_v<T>, "'is_default_constructible<T>' class must have default constructor (remove constructor)");
 
-		auto len_old = _s.size();
-		append_member_impl<T>(reinterpret_cast<const char*>(&_data), _s, std::make_index_sequence<constexpr_field_count<T>>());
+		// - fixed size members : one bound check, members copied at compile time offsets (same wire format)
+		if constexpr (is_fixed_wire_v<T>)
+		{
+			auto buf_dest = _s._append_skip(fixed_wire_size_v<T>);
 
-		return _buffer_view<typename B::element_t>(_s.data() + len_old, _s.size() - len_old);
+			_write_fixed_wire<T>(reinterpret_cast<char*>(buf_dest.data()), _data);
+
+			return _buffer_view<typename B::element_t>(buf_dest.data(), buf_dest.size());
+		}
+		else
+		{
+			auto len_old = _s.size();
+			append_member_impl<T>(reinterpret_cast<const char*>(&_data), _s, std::make_index_sequence<constexpr_field_count<T>>());
+
+			return _buffer_view<typename B::element_t>(_s.data() + len_old, _s.size() - len_old);
+		}
 	}
 	template<class D, class S>
 	constexpr static void _do_append(D& _dest, S& _s, const T& _data)
@@ -257,11 +230,12 @@ constexpr void _buffer_view<ELEM_T>::_extract_buffer_view(_buffer_view<ELEM_T>& 
 {
 	_CGD_BUFFER_BOUND_CHECK(this->size_ >= sizeof(size_type));
 
-	auto length = *reinterpret_cast<size_type*>(this->data_);
+	size_type length;
+	memcpy(&length, this->data_, sizeof(size_type));
 
 	const auto bytes_extract = length + sizeof(size_type);
 
-	_CGD_BUFFER_BOUND_CHECK(this->size_ >= bytes_extract);
+	_CGD_BUFFER_BOUND_CHECK(length <= this->size_ - sizeof(size_type));	// - (not 'size_ >= length + sizeof(size_type)': the sum can wrap around)
 
 	if (length == 0)
 	{
@@ -287,7 +261,8 @@ constexpr _basic_buffer<BUFFER_T> _buffer_view<ELEM_T>::_extract_basic_buffer()
 
 	_CGD_BUFFER_BOUND_CHECK(this->size_ >= sizeof(size_type));
 
-	auto length = *reinterpret_cast<size_type*>(this->data_);
+	size_type length;
+	memcpy(&length, this->data_, sizeof(size_type));
 
 	if (length == 0)
 	{
@@ -299,11 +274,11 @@ constexpr _basic_buffer<BUFFER_T> _buffer_view<ELEM_T>::_extract_basic_buffer()
 
 	const auto bytes_extract = length + sizeof(size_type);
 
-	_CGD_BUFFER_BOUND_CHECK(this->size_ >= bytes_extract);
+	_CGD_BUFFER_BOUND_CHECK(length <= this->size_ - sizeof(size_type));	// - (not 'size_ >= length + sizeof(size_type)': the sum can wrap around)
 
 	const auto ptr_data = this->data_ + sizeof(size_type);
 
-	buf_temp = _basic_buffer<BUFFER_T>({ ptr_data , length }, buffer_bound{ ptr_data, this->data_ + bytes_extract });
+	buf_temp = _basic_buffer<BUFFER_T>(_buffer_view<BUFFER_T>(ptr_data, length), buffer_bound{ ptr_data, this->data_ + bytes_extract });
 
 	this->data_ += bytes_extract;
 	this->size_ -= bytes_extract;

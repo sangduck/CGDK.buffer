@@ -1,7 +1,7 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net6.0</TargetFramework>
+    <TargetFrameworks>net6.0;net8.0;net10.0</TargetFrameworks>
     <ImplicitUsings>enable</ImplicitUsings>
 	<LangVersion>latest</LangVersion>
     <Nullable>enable</Nullable>
@@ -28,7 +28,8 @@
     <RepositoryType>git</RepositoryType>
 	<Company>CGCIII</Company>
     <Product>$(Title)</Product>
-	<DocumentationFile>..\..\dll\CGDK.buffer.xml</DocumentationFile>
+	<DocumentationFile Condition="'$(TargetFramework)' == 'net6.0'">..\..\dll\CGDK.buffer.xml</DocumentationFile>
+	<DocumentationFile Condition="'$(TargetFramework)' != 'net6.0'">..\..\dll\$(TargetFramework)\CGDK.buffer.xml</DocumentationFile>
     <GenerateDocumentationFile>True</GenerateDocumentationFile>
     <PackageReadmeFile>ReadMe.md</PackageReadmeFile>
   </PropertyGroup>
@@ -53,7 +54,8 @@
     <WarningLevel>9999</WarningLevel>
   </PropertyGroup>
 
-  <Target Name="PostBuild" AfterTargets="PostBuildEvent" Condition="'$(CGDKSkipPostBuildCopy)' != 'true'">
+  <!-- copies the net6.0 build to dll\ (as before) ; net8.0/net10.0 : bin\...\<tfm> and the package -->
+  <Target Name="PostBuild" AfterTargets="PostBuildEvent" Condition="'$(CGDKSkipPostBuildCopy)' != 'true' and '$(TargetFramework)' == 'net6.0'">
     <Exec Command="xcopy &quot;$(TargetPath)&quot; &quot;..\..\dll\&quot; /y&#xD;&#xA;xcopy &quot;$(TargetDir)$(TargetName).pdb&quot; &quot;..\..\dll\&quot; /y" />
   </Target>
 

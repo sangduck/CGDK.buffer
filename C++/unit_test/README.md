@@ -83,3 +83,7 @@ sd.gh의 추가 회귀 테스트 8개와 커버리지 스크립트를 SVN에도 
 측정: `D:/TEMP/svn-cpp-coverage-final/summary.json`. 전체 실행: `D:/TEMP/svn-buffer-full-test-Debug.log`, `D:/TEMP/svn-buffer-full-test-Release.log` 및 같은 접두사의 JUnit XML. C# 최신 SVN 수치는 줄 96.08%, 분기 90.29%이며 자세한 범위는 C#/unit_test/README.md를 참조합니다.
 
 빌드는 성공했지만 외부 Protobuf 25.1 헤더 generated_message_tctable_decl.h의 C4715 경고가 남아 있으므로 경고 없는 빌드로 보고하지 않습니다.
+
+## Google Benchmark 벤치마크 (2026-11-18)
+
+`unit_test.benchmark.google`에 Google Benchmark 기반 CGDK::buffer 벤치마크 197개를 추가했습니다. Google Benchmark가 없으면 이 대상만 건너뜁니다. `-DCGDK_BUFFER_FETCH_GOOGLE_BENCHMARK=ON`이면 FetchContent로 받습니다. 빌드·실행 방법과 케이스 목록은 `unit_test.benchmark.google/ReadMe.md`를 참조합니다.

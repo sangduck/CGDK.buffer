@@ -42,7 +42,7 @@ public:
 	template <class T>
 	constexpr _basic_buffer(_buffer_view<T> _buffer, const buffer_bound& _bound) : base_t(_buffer), bound(_bound) { _CGD_BUFFER_BOUND_CHECK(_buffer.get_front_ptr() >= _bound.lower && _buffer.get_back_ptr() <= _bound.upper); }
 	template <class T>
-	constexpr _basic_buffer(_buffer_view<T> _buffer, buffer_bound&& _bound) : base_t(_buffer), bound(std::move(_bound)) { _CGD_BUFFER_BOUND_CHECK(_buffer.get_front_ptr() >= this->get_lower_bound() && _buffer.get_back_ptr() <= this->get_back_ptr<T>()); }
+	constexpr _basic_buffer(_buffer_view<T> _buffer, buffer_bound&& _bound) : base_t(_buffer), bound(std::move(_bound)) { _CGD_BUFFER_BOUND_CHECK(_buffer.get_front_ptr() >= this->get_lower_bound() && _buffer.get_back_ptr() <= this->get_upper_bound()); }
 
 	template <class T, size_t N>
 	constexpr _basic_buffer(T (&_buffer)[N]) : base_t(_buffer, 0), bound{reinterpret_cast<element_t*>(_buffer), reinterpret_cast<element_t*>(_buffer + N)} {}
@@ -284,10 +284,18 @@ public:
 	
 		_CGD_BUFFER_BOUND_CHECK(this->data_ != nullptr && ((p + 1) <= this->get_upper_bound()));
 
-	#pragma push_macro("new")
-	#undef new
-		new (p) T(_data);
-	#pragma pop_macro("new")
+		// - memcpy : the destination can be misaligned for T
+		if constexpr (std::is_trivially_copyable_v<T>)
+		{
+			memcpy(static_cast<void*>(this->data_ + this->size_), &_data, sizeof(T));
+		}
+		else
+		{
+		#pragma push_macro("new")
+		#undef new
+			new (p) T(_data);
+		#pragma pop_macro("new")
+		}
 	
 		this->size_ += sizeof(T);
 	
@@ -298,14 +306,22 @@ public:
 	{
 		CGDK_ASSERT(_data != nullptr && _count != 0, throw std::invalid_argument("_data is nullptr or _count is 0 [1]"));
 
-		_CGD_BUFFER_BOUND_CHECK(sizeof(T) * _count <= this->_get_upper_distance_from_end());
+		// - (no 'sizeof(T) * _count' pre-check: sizeof(T) is not the serialized size of a non-memcopyable T
+		//    (ex: std::string), each element is bound checked when appended)
 
 		auto len_old = this->size_;
 
-		this->_append_general<COUNT_T>(static_cast<COUNT_T>(_count));
+		if constexpr (is_fixed_wire_v<T>)
+		{
+			this->_append_fixed_elements<T>(_data, _count);
+		}
+		else
+		{
+			this->_append_general<COUNT_T>(static_cast<COUNT_T>(_count));
 
-		for(std::size_t i=0; i<_count; ++i)
-			this->_append<T>(_data[i]);
+			for(std::size_t i=0; i<_count; ++i)
+				this->_append<T>(_data[i]);
+		}
 
 		return base_t(this->data_ + len_old, this->size_ - len_old);
 	}
@@ -345,7 +361,8 @@ public:
 
 		auto buf_now = buf_dest;
 
-		*reinterpret_cast<COUNT_T*>(buf_now) = static_cast<COUNT_T>(length_string + 1);
+		const auto count = static_cast<COUNT_T>(length_string + 1);
+		memcpy(buf_now, &count, sizeof(COUNT_T));
 		buf_now += sizeof(COUNT_T);
 
 		if (bytes_copy != 0)
@@ -354,7 +371,8 @@ public:
 			buf_now += bytes_copy;
 		}
 
-		*reinterpret_cast<T*>(buf_now) = 0;
+		const T terminal = 0;
+		memcpy(buf_now, &terminal, sizeof(T));
 
 		this->size_ += added_length;
 
@@ -373,7 +391,8 @@ public:
 
 		auto buf_now = buf_dest;
 
-		*reinterpret_cast<COUNT_T*>(buf_now) = static_cast<COUNT_T>(length_string);
+		const auto count = static_cast<COUNT_T>(length_string);
+		memcpy(buf_now, &count, sizeof(COUNT_T));
 		buf_now += sizeof(COUNT_T);
 
 		if (bytes_copy != 0)
@@ -551,83 +570,103 @@ public:
 	template <class T>
 	constexpr base_t			_append_text_integer(uint64_t _value)
 	{
-		T temp_buf[32]{};
-		auto pos_now = temp_buf;
-
-		if (_value != 0)
-		{
-			while (_value)
-			{
-				*(pos_now++) = _value % 10 + '0';
-				_value /= 10;
-			}
-		}
-		else
-		{
-			*(pos_now++) = '0';
-		}
-
-		auto buf_dest = this->data_ + this->size_;
-
-		base_t result(buf_dest, (pos_now - temp_buf) * sizeof(T));
-
-		_CGD_BUFFER_BOUND_CHECK(result.size<int64_t>() <= reinterpret_cast<const char*>(this->get_upper_bound()) - buf_dest);
-
-		for (--pos_now; pos_now >= temp_buf; ++buf_dest, --pos_now)
-			*buf_dest = *pos_now;
-
-		this->size_ += result.size() * sizeof(T);
-
-		return result;
+		return this->_append_text_digits<T>(_value, false);
 	}
 	template <class T>
 	constexpr base_t			_append_text_integer(int64_t _value)
 	{
-		T temp_buf[32]{};
-		auto pos_now = temp_buf;
+		// - magnitude as unsigned ('~_value + 1' overflows for INT64_MIN)
+		return this->_append_text_digits<T>((_value < 0) ? (uint64_t(0) - static_cast<uint64_t>(_value)) : static_cast<uint64_t>(_value), _value < 0);
+	}
+	// - appends _length chars (as T)
+	template <class T>
+	constexpr base_t			_append_text_chars(const char* _text, std::size_t _length)
+	{
+		const std::size_t size_bytes = _length * sizeof(T);
 
-		if (_value > 0)
+		_CGD_BUFFER_BOUND_CHECK(size_bytes <= this->_get_upper_distance_from_end());
+
+		auto buf_dest = this->data_ + this->size_;
+
+		if constexpr (sizeof(T) == 1)
 		{
-			do
-			{
-				*(pos_now++) = _value % 10 + '0';
-				_value /= 10;
-			} while (_value);
-		}
-		else if (_value == 0)
-		{
-			*(pos_now++) = '0';
+			memcpy(buf_dest, _text, _length);
 		}
 		else
 		{
-			_value = ~_value + 1;
-
-			do
+			for (std::size_t i = 0; i < _length; ++i)
 			{
-				*(pos_now++) = _value % 10 + '0';
-				_value /= 10;
-			} while (_value);
-
-			*(pos_now++) = '-';
+				const T ch = static_cast<T>(_text[i]);
+				memcpy(buf_dest + i * sizeof(T), &ch, sizeof(T));
+			}
 		}
 
-		// 2) copy
+		this->size_ += size_bytes;
+
+		return base_t(buf_dest, size_bytes);
+	}
+	template <class T>
+	constexpr base_t			_append_text_digits(uint64_t _value, bool _negative)
+	{
+	#if defined(__cpp_lib_to_chars)
+		// - std::to_chars (2 digits per step)
+		if (!std::is_constant_evaluated())
+		{
+			char temp[24];
+			char* pos = temp;
+
+			if (_negative)
+				*pos++ = '-';
+
+			const auto result = std::to_chars(pos, temp + sizeof(temp), _value);
+
+			return this->_append_text_chars<T>(temp, static_cast<std::size_t>(result.ptr - temp));
+		}
+	#endif
+
+		// 1) digits (written backward from the end of temp_buf)
+		T temp_buf[32]{};
+		auto pos_begin = temp_buf + 32;
+
+		do
+		{
+			*(--pos_begin) = static_cast<T>('0' + (_value % 10));
+			_value /= 10;
+		} while (_value != 0);
+
+		if (_negative)
+			*(--pos_begin) = static_cast<T>('-');
+
+		// 2) copy (as T, not as char)
+		const std::size_t size_bytes = static_cast<std::size_t>(temp_buf + 32 - pos_begin) * sizeof(T);
+
 		auto buf_dest = this->data_ + this->size_;
 
-		base_t result(buf_dest, (pos_now - temp_buf) * sizeof(T));
+		_CGD_BUFFER_BOUND_CHECK(static_cast<int64_t>(size_bytes) <= reinterpret_cast<const char*>(this->get_upper_bound()) - buf_dest);
 
-		_CGD_BUFFER_BOUND_CHECK(result.size<int64_t>() <= reinterpret_cast<const char*>(this->get_upper_bound()) - buf_dest);
+		memcpy(buf_dest, pos_begin, size_bytes);
 
-		for (--pos_now; pos_now >= temp_buf; ++buf_dest, --pos_now)
-			*buf_dest = *pos_now;
+		this->size_ += size_bytes;
 
-		this->size_ += result.size() * sizeof(T);
-
-		return result;
+		return base_t(buf_dest, size_bytes);
 	}
 	template <class T>
 	constexpr base_t			_append_text_float(double _value)
 	{
+	#if defined(__cpp_lib_to_chars) && (__cpp_lib_to_chars >= 201611L)
+		// - std::to_chars(fixed, 6) : same text as std::to_string() ("%f") without std::string
+		//   (inf/nan : std::to_string() as before. the text of nan differs by the C runtime)
+		if (!std::is_constant_evaluated() && std::isfinite(_value))
+		{
+			char temp[512];	// - (DBL_MAX : 309 digits + '.' + 6 digits)
+
+			const auto result = std::to_chars(temp, temp + sizeof(temp), _value, std::chars_format::fixed, 6);
+
+			if (result.ec == std::errc())
+				return this->_append_text_chars<T>(temp, static_cast<std::size_t>(result.ptr - temp));
+		}
+	#endif
+
 		auto temp = _float_to_string<T>(_value);
 		return _append_text(static_cast<std::basic_string_view<T>>(temp));
 	}
@@ -641,24 +680,46 @@ public:
 
 		_CGD_BUFFER_BOUND_CHECK(size_added <= this->_get_upper_distance_from_end());
 
-		auto buf_dest = reinterpret_cast<T*>(this->data_ + this->size_);
+		auto buf_begin = this->data_ + this->size_;
+		auto buf_dest = reinterpret_cast<T*>(buf_begin);
 	
 		if(_length == 0)
-			return base_t(buf_dest, 0);
+			return base_t(buf_begin, 0);
 	
-		auto buf_src = reinterpret_cast<const uint8_t*>(_buffer);
-		auto buf_src_end = buf_src + _length;
+		_encode_hex(buf_dest, reinterpret_cast<const uint8_t*>(_buffer), _length);
 
-		while(buf_src != buf_src_end)
-		{
-			auto temp = *buf_src++;
-			*buf_dest++ = __hex_to_ascii(temp >> 4);
-			*buf_dest++ = __hex_to_ascii(temp & 0x0f);
-		}
-	
 		this->size_ += size_added;
 	
-		return base_t(buf_dest, size_added);
+		return base_t(buf_begin, size_added);	// - (buf_dest is the end of the appended text here)
+	}
+
+	// - COUNT + _count elements of fixed size (fixed_wire_info<V>) : one bound check for all
+	template <class V, class I>
+	constexpr void				_append_fixed_elements(I _first, std::size_t _count)
+	{
+		constexpr std::size_t size_element = fixed_wire_size_v<V>;
+
+		const std::size_t distance = this->_get_upper_distance_from_end();
+
+		if constexpr (size_element != 0)
+		{
+			_CGD_BUFFER_BOUND_CHECK(sizeof(COUNT_T) <= distance && _count <= (distance - sizeof(COUNT_T)) / size_element);
+		}
+		else
+		{
+			_CGD_BUFFER_BOUND_CHECK(sizeof(COUNT_T) <= distance);
+		}
+
+		auto buf_dest = reinterpret_cast<char*>(this->data_ + this->size_);
+
+		const auto count = static_cast<COUNT_T>(_count);
+		memcpy(buf_dest, &count, sizeof(COUNT_T));
+		buf_dest += sizeof(COUNT_T);
+
+		for (std::size_t i = 0; i < _count; ++i, ++_first)
+			buf_dest = _write_fixed_wire<V>(buf_dest, *_first);
+
+		this->size_ += sizeof(COUNT_T) + _count * size_element;
 	}
 
 	template<class T>
@@ -687,7 +748,7 @@ public:
 		COUNT_T iter_count = 0;
 
 		for (; _first != _last; ++_first, ++iter_count)
-			_append<typename I::value_type>(*_first);
+			_append<typename std::iterator_traits<I>::value_type>(*_first);	// - (I can be a pointer)
 
 		buf_count.template front<COUNT_T>() = iter_count;
 
@@ -698,13 +759,20 @@ public:
 	{
 		auto l = this->size_;
 
-		this->_append_general<COUNT_T>(static_cast<COUNT_T>(_container.size()));
+		if constexpr (is_fixed_wire_v<typename T::value_type>)
+		{
+			this->_append_fixed_elements<typename T::value_type>(_container.begin(), _container.size());
+		}
+		else
+		{
+			this->_append_general<COUNT_T>(static_cast<COUNT_T>(_container.size()));
 
-		auto iter = _container.begin();
-		auto iterEnd = _container.end();
+			auto iter = _container.begin();
+			auto iterEnd = _container.end();
 
-		for (; iter != iterEnd; ++iter)
-			this->_append<typename T::value_type>(*iter);
+			for (; iter != iterEnd; ++iter)
+				this->_append<typename T::value_type>(*iter);
+		}
 
 		return base_t(this->data_ + l, this->size_ - l);
 	}
@@ -768,13 +836,20 @@ public:
 	{
 		auto l = this->size_;
 
-		this->_append_general<COUNT_T>(static_cast<COUNT_T>(_container.size()));
+		if constexpr (is_fixed_wire_v<typename T::value_type>)
+		{
+			this->_append_fixed_elements<typename T::value_type>(_container.begin(), static_cast<std::size_t>(_container.size()));
+		}
+		else
+		{
+			this->_append_general<COUNT_T>(static_cast<COUNT_T>(_container.size()));
 
-		auto iter = _container.begin();
-		auto iterEnd = _container.end();
+			auto iter = _container.begin();
+			auto iterEnd = _container.end();
 
-		for(; iter!=iterEnd; ++iter)
-			this->_append<typename T::value_type>(*iter);
+			for(; iter!=iterEnd; ++iter)
+				this->_append<typename T::value_type>(*iter);
+		}
 
 		return base_t(this->data_ + l, this->size_ - l);
 	}
@@ -792,13 +867,13 @@ public:
 									if(this->get_upper_bound() == nullptr)
 										return false;
 
-									if(this->data_ > this->get_lower_bound())
-										return false;
+									if(this->data_ < this->get_lower_bound())
+										return true;
 
-									if((this->data_ + this->size_) <= this->get_upper_bound())
-										return false;
+									if((this->data_ + this->size_) > this->get_upper_bound())
+										return true;
 
-									return true;
+									return false;
 								}
 
 	constexpr const void*		get_lower_bound() const noexcept { return bound.lower;}

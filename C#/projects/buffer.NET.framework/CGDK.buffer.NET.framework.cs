@@ -18,6 +18,8 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Linq;
 
 //----------------------------------------------------------------------------
@@ -152,6 +154,23 @@ namespace CGDK
         private void ValidateState()
         {
             ValidateRange(this.m_buffer, this.m_offset, this.m_count);
+        }
+
+        // - remaining size to append (validates the buffer state)
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private int ValidateAppendRemaining()
+        {
+            var data = this.m_buffer;
+            if (data == null) throw new ArgumentNullException("buffer");
+            ValidateRange(data, this.m_offset, this.m_count);
+            return data.Length - this.m_offset - this.m_count;
+        }
+        // - full buffer (cold path) : throws unless the value has no data
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void ValidateAppendFull<T>(T _value)
+        {
+            if (GetSizeOf(_value) > 0)
+                throw new OverflowException("buffer size overflow");
         }
 
         private void ValidateAppend(int size)
@@ -824,7 +843,9 @@ namespace CGDK
 		/// <see cref="GetSizeOf{T}(in T)"/>
 		public unsafe void	Append<T>(in T _value)
 		{
-            ValidateAppend(GetSizeOf(_value));
+            // - every write checks the bound (the custom serializers are wrapped by a size check) : the size is calculated first only for a full buffer
+            if (ValidateAppendRemaining() == 0)
+                ValidateAppendFull(_value);
 			//  [동작설명]
 			//
 			//  1. 먼저해당 Serializer를 얻어 온다.(이것은 처음에 생성해 static 변수에 저장해 놓고 계속 사용한다.
@@ -1014,7 +1035,9 @@ namespace CGDK
 		/// <see cref="GetSizeOf{T}(in T)"/>
 		public unsafe void	Append<K, V>(in Dictionary<K, V> _value) where K : notnull
 		{
-            ValidateAppend(GetSizeOf(_value));
+            // - every write checks the bound (the custom serializers are wrapped by a size check) : the size is calculated first only for a full buffer
+            if (ValidateAppendRemaining() == 0)
+                ValidateAppendFull(_value);
 			// check) 
 
 			// check)
@@ -1057,7 +1080,9 @@ namespace CGDK
 		/// <see cref="GetSizeOf{T}(in T)"/>
 		public unsafe void	Append<T>(in List<T> _value)
 		{
-            ValidateAppend(GetSizeOf(_value));
+            // - every write checks the bound (the custom serializers are wrapped by a size check) : the size is calculated first only for a full buffer
+            if (ValidateAppendRemaining() == 0)
+                ValidateAppendFull(_value);
 			// 설명) 직렬화 함수
 			//
 			//       1. 먼저해당 Serializer를 얻어 온다.(이것은 처음에 생성해 static 변수에 저장해 놓고 계속 사용한다.
@@ -1357,6 +1382,26 @@ namespace CGDK
 
 			return BufferSerializer.Get<T>.instance.ProcessGetSizeOf(_object);
 		}
+		/// <summary>
+		/// 데이터형의 직렬화 형식 hash를 구한다. (32 bits, C++ CGDK::get_type_hash_of&lt;T&gt;()와 같은 값)
+		/// </summary>
+		/// <typeparam name="T">대상 데이터형</typeparam>
+		/// <returns>32 bits hash</returns>
+		/// <see cref="BufferSerializer.TypeHash"/>
+		public static uint	GetTypeHashOf<T>()
+		{
+			return BufferSerializer.TypeHash.Get<T>();
+		}
+		/// <summary>
+		/// 데이터형의 직렬화 형식 hash를 구한다. (64 bits, C++ CGDK::get_type_hash_of&lt;T, uint64_t&gt;()와 같은 값)
+		/// </summary>
+		/// <typeparam name="T">대상 데이터형</typeparam>
+		/// <returns>64 bits hash</returns>
+		/// <see cref="BufferSerializer.TypeHash"/>
+		public static ulong	GetTypeHashOf64<T>()
+		{
+			return BufferSerializer.TypeHash.Get64<T>();
+		}
 
 
 		// ----------------------------------------------------------------
@@ -1422,6 +1467,61 @@ namespace CGDK
 			/// <param name="_ptr"></param>
 			/// <returns></returns>
 			public static unsafe T ProcessRead<T>(long _ptr) where T : unmanaged { return *(T*)_ptr; }
+			/// <summary>
+			/// 버퍼 경계를 확인하고 값을 쓴 후 _ptr을 이동한다. (CGDK.buffer.Generator가 생성한 serializer가 사용)
+			/// </summary>
+			/// <exception cref="OverflowException">버퍼의 남은 크기가 부족할 때</exception>
+			[MethodImpl(MethodImplOptions.AggressiveInlining)]
+			public static unsafe void ProcessWrite<T>(ref long _ptr, long _ptr_bound, T _value) where T : unmanaged
+			{
+				WriteChecked(_ptr, _ptr_bound, _value);
+				_ptr += sizeof(T);
+			}
+			/// <summary>
+			/// 버퍼 경계를 확인하고 값을 쓴다. (_ptr은 이동하지 않는다.)
+			/// </summary>
+			/// <exception cref="OverflowException">버퍼의 남은 크기가 부족할 때</exception>
+			[MethodImpl(MethodImplOptions.AggressiveInlining)]
+			public static unsafe void WriteChecked<T>(long _ptr, long _ptr_bound, T _value) where T : unmanaged
+			{
+				if (sizeof(T) > _ptr_bound - _ptr)
+					ThrowOverflow();
+				*(T*)_ptr = _value;
+			}
+			/// <summary>
+			/// _size 만큼 쓸 수 있는지 확인한다.
+			/// </summary>
+			/// <exception cref="OverflowException">버퍼의 남은 크기가 부족할 때</exception>
+			[MethodImpl(MethodImplOptions.AggressiveInlining)]
+			public static void CheckBound(long _ptr, long _ptr_bound, long _size)
+			{
+				if (_size > _ptr_bound - _ptr)
+					ThrowOverflow();
+			}
+			/// <summary>
+			/// 역직렬화할 때 읽어낸 요소 개수를 확인한다. (요소 하나의 최소 크기 _min_size, 0이면 음수만 확인)
+			/// </summary>
+			/// <exception cref="OverflowException">개수가 음수이거나 남은 데이터보다 클 때</exception>
+			[MethodImpl(MethodImplOptions.AggressiveInlining)]
+			public static void ValidateItemCount(int _item_count, int _count, int _min_size)
+			{
+				if (_item_count < 0 || (long)_item_count * _min_size > _count)
+					throw new OverflowException("[CGDK.buffer] invalid item count or buffer size is short");
+			}
+			/// <summary>
+			/// 남은 데이터(_count)가 _size 이상인지 확인한다. (CGDK.buffer.Generator가 생성한 역직렬화 코드가 사용)
+			/// </summary>
+			/// <exception cref="OverflowException">남은 데이터가 부족할 때</exception>
+			[MethodImpl(MethodImplOptions.AggressiveInlining)]
+			public static void CheckRead(int _count, int _size)
+			{
+				if (_size > _count)
+					throw new OverflowException("buffer size is short");
+			}
+			private static void ThrowOverflow()
+			{
+				throw new OverflowException("buffer size overflow");
+			}
 		}
 
 		internal class SerializerPrimitive<T> : IBase<T> where T : unmanaged
@@ -1486,11 +1586,12 @@ namespace CGDK
 		{
 			public unsafe void ProcessAppend(ref long _ptr, long _ptr_bound, DateTime _object) 
 			{ 
-				*(long*)_ptr = _object.Ticks;
+				Common.WriteChecked<long>(_ptr, _ptr_bound, _object.Ticks);
 				_ptr += sizeof(long);
 			}
 			public unsafe DateTime ProcessExtract(ref long _ptr, ref int _count)
 			{
+				Common.CheckRead(_count, 8);
 				var p = _ptr; _ptr += sizeof(long);
 				_count -= sizeof(long); 
 				return new DateTime(*(long*)p); 
@@ -1505,11 +1606,12 @@ namespace CGDK
 			public unsafe void ProcessAppend(ref long _ptr, long _ptr_bound, object _object) 
 			{
 				Debug.Assert(_object != null); 
-				*(long*)_ptr = ((DateTime)_object).Ticks;
+				Common.WriteChecked<long>(_ptr, _ptr_bound, ((DateTime)_object).Ticks);
 				_ptr += sizeof(long);
 			}
 			public unsafe object ProcessExtract(ref long _ptr, ref int _count) 
 			{
+				Common.CheckRead(_count, 8);
 				var p = _ptr; _ptr += sizeof(long);
 				_count -= sizeof(long);
 				return new DateTime(*(long*)p);
@@ -1519,75 +1621,116 @@ namespace CGDK
 				return sizeof(long);
 			}
 		}
+		// - enum : the underlying type (sbyte, byte, short, ushort, int, uint, long, ulong) as is (C++ enum class : intN_t / uintN_t)
 		internal class SerializerEnum<T> : IBase<T>
 		{
+			#pragma warning disable 8500
 			public unsafe void ProcessAppend(ref long _ptr, long _ptr_bound, T _object)
 			{
 				// check) 
 				Debug.Assert(_object != null);
 
 				// 1) write
-			#pragma warning disable 8500
+				Common.CheckBound(_ptr, _ptr_bound, sizeof(T));
 				*(T*)_ptr = _object;
-			#pragma warning restore 8500
 
 				// 2) update ptr
-				_ptr += sizeof(int);
+				_ptr += sizeof(T);
 			}
 			public unsafe T ProcessExtract(ref long _ptr, ref int _count)
 			{
+				// check)
+				if (_count < sizeof(T))
+					throw new OverflowException("buffer size is short");
+
 				// 1) read
-			#pragma warning disable 8500
 				var p = *(T*)_ptr;
-			#pragma warning restore 8500
 
 				// 2) update ptr & count
-				_ptr += sizeof(int);
-				_count -= sizeof(int);
+				_ptr += sizeof(T);
+				_count -= sizeof(T);
 
 				// return) 
 				return p;
 			}
 			public unsafe int ProcessGetSizeOf(T _object)
 			{
-				// check) 
-				Debug.Assert(_object != null);
-
 				// return) 
-				return sizeof(int);
+				return sizeof(T);
 			}
+			#pragma warning restore 8500
 		}
 		internal class SerializerEnum_object : IBase<object>
 		{
+			public SerializerEnum_object(Type _type)
+			{
+				this.type = _type;
+				var type_underlying = Enum.GetUnderlyingType(_type);
+				this.code = Type.GetTypeCode(type_underlying);
+				this.size = System.Runtime.InteropServices.Marshal.SizeOf(type_underlying);
+			}
+
 			public unsafe void ProcessAppend(ref long _ptr, long _ptr_bound, object _object)
 			{
 				// check)
 				Debug.Assert(_object != null);
 
-				// 1) copy
-				*(int*)_ptr = (int)_object;
+				// 1) write the value in the size of the underlying type
+				Common.CheckBound(_ptr, _ptr_bound, this.size);
+				var value = (IConvertible)_object;
+				switch (this.code)
+				{
+				case TypeCode.SByte:	*(sbyte*)_ptr = value.ToSByte(null); break;
+				case TypeCode.Byte:		*(byte*)_ptr = value.ToByte(null); break;
+				case TypeCode.Int16:	Common.WriteChecked<short>(_ptr, _ptr_bound, value.ToInt16(null)); break;
+				case TypeCode.UInt16:	Common.WriteChecked<ushort>(_ptr, _ptr_bound, value.ToUInt16(null)); break;
+				case TypeCode.Int32:	Common.WriteChecked<int>(_ptr, _ptr_bound, value.ToInt32(null)); break;
+				case TypeCode.UInt32:	Common.WriteChecked<uint>(_ptr, _ptr_bound, value.ToUInt32(null)); break;
+				case TypeCode.Int64:	Common.WriteChecked<long>(_ptr, _ptr_bound, value.ToInt64(null)); break;
+				case TypeCode.UInt64:	Common.WriteChecked<ulong>(_ptr, _ptr_bound, value.ToUInt64(null)); break;
+				default:				throw new NotSupportedException("[CGDK.buffer] not supported enum type");
+				}
 
 				// 2) add ptr
-				_ptr += sizeof(int);
+				_ptr += this.size;
 			}
 			public unsafe object ProcessExtract(ref long _ptr, ref int _count)
 			{
-				// 1) store pointer
-				var p = _ptr;
+				// check)
+				if (_count < this.size)
+					throw new OverflowException("buffer size is short");
+
+				// 1) read the value of the underlying type
+				object value;
+				switch (this.code)
+				{
+				case TypeCode.SByte:	value = *(sbyte*)_ptr; break;
+				case TypeCode.Byte:		value = *(byte*)_ptr; break;
+				case TypeCode.Int16:	value = Common.ProcessRead<short>(_ptr); break;
+				case TypeCode.UInt16:	value = Common.ProcessRead<ushort>(_ptr); break;
+				case TypeCode.Int32:	value = Common.ProcessRead<int>(_ptr); break;
+				case TypeCode.UInt32:	value = Common.ProcessRead<uint>(_ptr); break;
+				case TypeCode.Int64:	value = Common.ProcessRead<long>(_ptr); break;
+				case TypeCode.UInt64:	value = Common.ProcessRead<ulong>(_ptr); break;
+				default:				throw new NotSupportedException("[CGDK.buffer] not supported enum type");
+				}
 
 				// 2) update ptr & count
-				_ptr += sizeof(int);
-				_count -= sizeof(int);
+				_ptr += this.size;
+				_count -= this.size;
 
-				// return) 
-				return *(int*)p;
+				// return) enum value (not the underlying integer)
+				return Enum.ToObject(this.type, value);
 			}
 			public unsafe int ProcessGetSizeOf(object _object)
 			{
-				return sizeof(int);
+				return this.size;
 			}
-		}
 
+			private readonly Type type;
+			private readonly TypeCode code;
+			private readonly int size;
+		}
 		internal class SerializerBuffer : IBase<buffer>
 		{
 			public unsafe void ProcessAppend(ref long _ptr, long _ptr_bound, buffer _object)
@@ -1601,7 +1744,7 @@ namespace CGDK
 				if (buf == null)
 				{
 					// - 0을 쓰고 끝낸다.
-					*(Int64*)_ptr = 0;
+					Common.WriteChecked<Int64>(_ptr, _ptr_bound, 0);
 					_ptr += sizeof(Int64);
 					return;
 				}
@@ -1609,10 +1752,10 @@ namespace CGDK
 				fixed (byte* buf_source = buf)
 				{
 					// check)
-					Debug.Assert(_ptr + sizeof(Int64) + _object.Count<= _ptr_bound);
+					Common.CheckBound(_ptr, _ptr_bound, sizeof(Int64) + (long)_object.Count);
 
 					// 2) [문자열 길이]를 써넣는다. (NULL을 포함한 문자열의 길이)
-					*(Int64*)_ptr = _object.Count;
+					Common.WriteChecked<Int64>(_ptr, _ptr_bound, _object.Count);
 					_ptr += sizeof(Int64);
 
 					// check)
@@ -1620,6 +1763,7 @@ namespace CGDK
 						return;
 
 					// 3) 복사해 붙인다.
+					Common.CheckBound(_ptr, _ptr_bound, _object.Count);
 					System.Buffer.MemoryCopy(buf_source + _object.Offset, (void*)_ptr, _ptr_bound - _ptr, _object.Count); // NULL 포함 복사
 
 					// 4) [버퍼_길이]를 더해준다. (NULL문자열의 길이까지 포함한다.)
@@ -1636,6 +1780,7 @@ namespace CGDK
                 if (sizeof(Int64) > _count) throw new OverflowException("buffer size is short");
 
 				// 1) extract  string length
+Common.CheckRead(_count, sizeof(Int64));
 				var size_temp = *(Int64*)_ptr;
 				if (size_temp < 0 || size_temp > int.MaxValue) throw new OverflowException("invalid buffer length");
                 var buf_size = (int)size_temp;
@@ -1698,7 +1843,7 @@ namespace CGDK
 				if (buf == null || temp.Count <= 0)
 				{
 					// - 0을 쓰고 끝낸다.
-					*(Int64*)_ptr = 0;
+					Common.WriteChecked<Int64>(_ptr, _ptr_bound, 0);
 					_ptr += sizeof(Int64);
 					return;
 				}
@@ -1707,10 +1852,10 @@ namespace CGDK
 				fixed (byte* buf_source = buf)
 				{
 					// check)
-					Debug.Assert(_ptr + sizeof(Int64) + temp.Count <= _ptr_bound);
+					Common.CheckBound(_ptr, _ptr_bound, sizeof(Int64) + (long)temp.Count);
 
 					// 4) [문자열 길이]를 써넣는다. (NULL을 포함한 문자열의 길이)
-					*(Int64*)_ptr = temp.Count;
+					Common.WriteChecked<Int64>(_ptr, _ptr_bound, temp.Count);
 					_ptr += sizeof(Int64);
 
 					// check)
@@ -1718,6 +1863,7 @@ namespace CGDK
 						return;
 
 					// 5) 복사해 붙인다.
+					Common.CheckBound(_ptr, _ptr_bound, temp.Count);
 					System.Buffer.MemoryCopy(buf_source + temp.Offset, (void*)_ptr, _ptr_bound - _ptr, temp.Count); // NULL 포함 복사
 
 					// 6) [버퍼_길이]를 더해준다. (NULL문자열의 길이까지 포함한다.)
@@ -1734,6 +1880,7 @@ namespace CGDK
                 if (sizeof(Int64) > _count) throw new OverflowException("buffer size is short");
 
 				// 1) extract  string length
+Common.CheckRead(_count, sizeof(Int64));
 				var size_temp = *(Int64*)_ptr;
 				if (size_temp < 0 || size_temp > int.MaxValue) throw new OverflowException("invalid buffer length");
                 var buf_size = (int)size_temp;
@@ -1786,7 +1933,7 @@ namespace CGDK
 				// check) 데이터가 null이면 -1만 쓰고 끝냄.
 				if (_object == null)
 				{
-					Builder.ProcessAppend_Empty(ref _ptr);
+					Builder.ProcessAppend_Empty(ref _ptr, _ptr_bound);
 					return;
 				}
 
@@ -1794,7 +1941,7 @@ namespace CGDK
 				var string_length_bytes = _object.Length * sizeof(char) + sizeof(char);
 
 				// check)
-				Debug.Assert(_ptr + sizeof(Int32) + string_length_bytes <= _ptr_bound);
+				Common.CheckBound(_ptr, _ptr_bound, sizeof(Int32) + (long)string_length_bytes);
 
 				// 2) [문자열 길이]를 써넣는다. (NULL을 포함한 문자열의 길이)
 				*(Int32*)_ptr = _object.Length + 1;
@@ -1819,6 +1966,7 @@ namespace CGDK
 					throw new CGDK.Exception.Serialize(_count, "[CGDK.buffer] buffer size is short");
 
 				// 1) extract  string length
+				Common.CheckRead(_count, sizeof(Int32));
 				var length_string = *(Int32*)_ptr;
 
 				// 2) update ptr & count
@@ -1908,12 +2056,12 @@ namespace CGDK
 				// check) is null?
 				if (_object == null)
 				{
-					Builder.ProcessAppend_Empty(ref _ptr);
+					Builder.ProcessAppend_Empty(ref _ptr, _ptr_bound);
 					return;
 				}
 
 				// 1) write count 
-				*(Int32*)_ptr = _object.Length;
+				Common.WriteChecked<Int32>(_ptr, _ptr_bound, _object.Length);
 
 				// 2) update ptr
 				_ptr += sizeof(Int32);
@@ -1934,6 +2082,7 @@ namespace CGDK
 				Debug.Assert(serializer_value != null);
 
 				// 1) get count of list
+				Common.CheckRead(_count, sizeof(Int32));
 				Int32 item_count = *(Int32*)_ptr;
 
 				// 2) update ptr & count
@@ -1945,6 +2094,7 @@ namespace CGDK
 					return default;
 
 				// 3) create list
+				Common.ValidateItemCount(item_count, _count, sizeof(Int32));
 				var obj_array = new V[item_count];
 
 				// check)
@@ -2004,12 +2154,12 @@ namespace CGDK
 				// check) is null?
 				if (_object == null)
 				{
-					Builder.ProcessAppend_Empty(ref _ptr);
+					Builder.ProcessAppend_Empty(ref _ptr, _ptr_bound);
 					return;
 				}
 
 				// 1) write count 
-				*(Int32*)_ptr = _object.Length;
+				Common.WriteChecked<Int32>(_ptr, _ptr_bound, _object.Length);
 
 				// 2) update ptr
 				_ptr += sizeof(Int32);
@@ -2017,6 +2167,7 @@ namespace CGDK
 				// 3) write
 				fixed(void* ptr_src = _object)
 				{
+					Common.CheckBound(_ptr, _ptr_bound, _object.Length * sizeof(V));
 					System.Buffer.MemoryCopy(ptr_src, (void*)_ptr, _ptr_bound - _ptr,  _object.Length * sizeof(V)); // NULL 포함 복사
 				}
 
@@ -2029,6 +2180,7 @@ namespace CGDK
 				Debug.Assert(_ptr != 0);
 
 				// 1) get count of list
+				Common.CheckRead(_count, sizeof(Int32));
 				Int32 item_count = *(Int32*)_ptr;
 
 				// 2) update ptr & count
@@ -2040,7 +2192,12 @@ namespace CGDK
 					return default;
 
 				// 3) create list
+				Common.ValidateItemCount(item_count, _count, sizeof(V));
+#if NET5_0_OR_GREATER
+				var obj_array = GC.AllocateUninitializedArray<V>(item_count);
+#else
 				var obj_array = new V[item_count];
+#endif
 
 				// check)
 				Debug.Assert(obj_array != null);
@@ -2087,7 +2244,7 @@ namespace CGDK
 				// check) is null?
 				if (_object == null)
 				{
-					Builder.ProcessAppend_Empty(ref _ptr);
+					Builder.ProcessAppend_Empty(ref _ptr, _ptr_bound);
 					return;
 				}
 
@@ -2095,7 +2252,7 @@ namespace CGDK
 				var obj_list = (IList)_object;
 
 				// 2) write count 
-				*(Int32*)_ptr = obj_list.Count;
+				Common.WriteChecked<Int32>(_ptr, _ptr_bound, obj_list.Count);
 
 				// 3) update ptr
 				_ptr += sizeof(Int32);
@@ -2119,6 +2276,7 @@ namespace CGDK
 				Debug.Assert(serializer_value != null);
 
 				// 1) get count of list
+				Common.CheckRead(_count, sizeof(Int32));
 				Int32 item_count = *(Int32*)_ptr;
 
 				// 2) update ptr & count
@@ -2130,6 +2288,7 @@ namespace CGDK
 					return default;
 
 				// 3) create list
+				Common.ValidateItemCount(item_count, _count, 0);
 				var obj = (T)Activator.CreateInstance(typeof(T), item_count);
 
 				// check)
@@ -2204,7 +2363,7 @@ namespace CGDK
 				// check) is null?
 				if (_object == null)
 				{
-					Builder.ProcessAppend_Empty(ref _ptr);
+					Builder.ProcessAppend_Empty(ref _ptr, _ptr_bound);
 					return;
 				}
 
@@ -2212,7 +2371,7 @@ namespace CGDK
 				var obj_list = (V[])_object;
 
 				// 2) write -1 
-				*(Int32*)_ptr = obj_list.Length;
+				Common.WriteChecked<Int32>(_ptr, _ptr_bound, obj_list.Length);
 
 				// 3) update ptr
 				_ptr += sizeof(Int32);
@@ -2236,6 +2395,7 @@ namespace CGDK
 				Debug.Assert(serializer_value != null);
 
 				// 1) get count of list
+				Common.CheckRead(_count, sizeof(Int32));
 				Int32 item_count = *(Int32*)_ptr;
 
 				// 2) update ptr & count
@@ -2247,6 +2407,7 @@ namespace CGDK
 					return null;
 
 				// 3) create list
+				Common.ValidateItemCount(item_count, _count, sizeof(Int32));
 				var obj_array = new V[item_count];
 
 				// 4) read all items
@@ -2306,7 +2467,7 @@ namespace CGDK
 				// check) is null?
 				if (_object == null)
 				{
-					Builder.ProcessAppend_Empty(ref _ptr);
+					Builder.ProcessAppend_Empty(ref _ptr, _ptr_bound);
 					return;
 				}
 
@@ -2314,7 +2475,7 @@ namespace CGDK
 				var obj_array= (V[])_object;
 
 				// 2) write count 
-				*(Int32*)_ptr = obj_array.Length;
+				Common.WriteChecked<Int32>(_ptr, _ptr_bound, obj_array.Length);
 
 				// 3) update ptr
 				_ptr += sizeof(Int32);
@@ -2322,6 +2483,7 @@ namespace CGDK
 				// 4) write
 				fixed (void* ptr_src = obj_array)
 				{
+					Common.CheckBound(_ptr, _ptr_bound, obj_array.Length * sizeof(V));
 					System.Buffer.MemoryCopy(ptr_src, (void*)_ptr, _ptr_bound - _ptr, obj_array.Length * sizeof(V)); // NULL 포함 복사
 				}
 
@@ -2334,6 +2496,7 @@ namespace CGDK
 				Debug.Assert(_ptr != 0);
 
 				// 1) get count of list
+				Common.CheckRead(_count, sizeof(Int32));
 				Int32 item_count = *(Int32*)_ptr;
 
 				// 2) update ptr & count
@@ -2345,7 +2508,12 @@ namespace CGDK
 					return default;
 
 				// 3) create list
+				Common.ValidateItemCount(item_count, _count, sizeof(V));
+#if NET5_0_OR_GREATER
+				var obj_array = GC.AllocateUninitializedArray<V>(item_count);
+#else
 				var obj_array = new V[item_count];
+#endif
 
 				// check)
 				Debug.Assert(obj_array != null);
@@ -2404,7 +2572,7 @@ namespace CGDK
 				// check) is null?
 				if (_object == null)
 				{
-					Builder.ProcessAppend_Empty(ref _ptr);
+					Builder.ProcessAppend_Empty(ref _ptr, _ptr_bound);
 					return;
 				}
 
@@ -2412,7 +2580,7 @@ namespace CGDK
 				var obj_list = (IList)_object;
 
 				// 2) write -1 
-				*(Int32*)_ptr = obj_list.Count;
+				Common.WriteChecked<Int32>(_ptr, _ptr_bound, obj_list.Count);
 
 				// 3) update ptr
 				_ptr += sizeof(Int32);
@@ -2439,6 +2607,7 @@ namespace CGDK
 				Debug.Assert(serializer_value != null);
 
 				// 1) get count of list
+				Common.CheckRead(_count, sizeof(Int32));
 				Int32 item_count = *(Int32*)_ptr;
 
 				// 2) update ptr & count
@@ -2450,6 +2619,7 @@ namespace CGDK
 					return null;
 
 				// 3) create list
+				Common.ValidateItemCount(item_count, _count, 0);
 				var obj = Activator.CreateInstance(type_create, item_count);
 
 				// 4) casting to IList
@@ -2517,12 +2687,12 @@ namespace CGDK
 				// check) is null?
 				if (_object == null)
 				{
-					Builder.ProcessAppend_Empty(ref _ptr);
+					Builder.ProcessAppend_Empty(ref _ptr, _ptr_bound);
 					return;
 				}
 
 				// 1) write -1 
-				*(Int32*)_ptr = _object.Count;
+				Common.WriteChecked<Int32>(_ptr, _ptr_bound, _object.Count);
 
 				// 2) update ptr
 				_ptr += sizeof(Int32);
@@ -2548,6 +2718,7 @@ namespace CGDK
 				Debug.Assert(serializer_value != null);
 
 				// 1) get count of list
+				Common.CheckRead(_count, sizeof(Int32));
 				Int32 item_count = *(Int32*)_ptr;
 
 				// 2) update ptr & count
@@ -2559,6 +2730,7 @@ namespace CGDK
 					return null;
 
 				// 3) create list
+				Common.ValidateItemCount(item_count, _count, 0);
 				var obj_create = new Dictionary<K,V>();
 
 				// 4) write items
@@ -2622,19 +2794,19 @@ namespace CGDK
 				// check) is null?
 				if (_object == null)
 				{
-					Builder.ProcessAppend_Empty(ref _ptr);
+					Builder.ProcessAppend_Empty(ref _ptr, _ptr_bound);
 					return;
 				}
 
 				// 1) write -1 
-				*(Int32*)_ptr = _object.Count;
+				Common.WriteChecked<Int32>(_ptr, _ptr_bound, _object.Count);
 
 				// check)
-				Debug.Assert((_ptr + sizeof(Int32) + (sizeof(K) + sizeof(V)) * _object.Count) <= _ptr_bound);
+				Common.CheckBound(_ptr, _ptr_bound, sizeof(Int32) + (long)(sizeof(K) + sizeof(V)) * _object.Count);
 
 				// check)
-				if((_ptr + sizeof(Int32) + (sizeof(K) + sizeof(V)) * _object.Count) > _ptr_bound)
-					throw new System.IndexOutOfRangeException("buffer overflow");
+				if((_ptr + sizeof(Int32) + (long)(sizeof(K) + sizeof(V)) * _object.Count) > _ptr_bound)
+					throw new OverflowException("buffer size overflow");
 
 				// 2) update ptr
 				_ptr += sizeof(Int32);
@@ -2655,6 +2827,7 @@ namespace CGDK
 			public static unsafe Dictionary<K,V> Xprocess_extract(ref long _ptr, ref int _count)
 			{
 				// 1) get count of list
+				Common.CheckRead(_count, sizeof(Int32));
 				Int32 item_count = *(Int32*)_ptr;
 
 				// 2) update ptr & count
@@ -2672,6 +2845,7 @@ namespace CGDK
 				Debug.Assert(obj_create != null);
 
 				// check)
+				Common.ValidateItemCount(item_count, _count, sizeof(K) + sizeof(V));
 				Debug.Assert((sizeof(K) + sizeof(V)) * item_count <= _count);
 
 				// check)
@@ -2746,7 +2920,7 @@ namespace CGDK
 				// check) is null?
 				if (_object == null)
 				{
-					Builder.ProcessAppend_Empty(ref _ptr);
+					Builder.ProcessAppend_Empty(ref _ptr, _ptr_bound);
 					return;
 				}
 
@@ -2754,7 +2928,7 @@ namespace CGDK
 				var dictionary_object = (IDictionary)_object;
 
 				// 2) write -1 
-				*(Int32*)_ptr = dictionary_object.Count;
+				Common.WriteChecked<Int32>(_ptr, _ptr_bound, dictionary_object.Count);
 
 				// 3) update ptr
 				_ptr += sizeof(Int32);
@@ -2780,6 +2954,7 @@ namespace CGDK
 				Debug.Assert(serializer_value != null);
 
 				// 1) get count of list
+				Common.CheckRead(_count, sizeof(Int32));
 				Int32 item_count = *(Int32*)_ptr;
 
 				// 2) update ptr & count
@@ -2874,7 +3049,7 @@ namespace CGDK
 				// check) is null?
 				if (_object == null)
 				{
-					Builder.ProcessAppend_Empty(ref _ptr);
+					Builder.ProcessAppend_Empty(ref _ptr, _ptr_bound);
 					return;
 				}
 
@@ -2882,7 +3057,7 @@ namespace CGDK
 				var obj_dictionary = (Dictionary<K,V>)_object;
 
 				// 2) write -1 
-				*(Int32*)_ptr = obj_dictionary.Count;
+				Common.WriteChecked<Int32>(_ptr, _ptr_bound, obj_dictionary.Count);
 
 				// 3) update ptr
 				_ptr += sizeof(Int32);
@@ -2910,6 +3085,7 @@ namespace CGDK
 				Debug.Assert(serializer_value != null);
 
 				// 1) get count of list
+				Common.CheckRead(_count, sizeof(Int32));
 				Int32 item_count = *(Int32*)_ptr;
 
 				// 2) update ptr & count
@@ -3029,7 +3205,7 @@ namespace CGDK
 				// check) is null?
 				if (_object == null)
 				{
-					Builder.ProcessAppend_Empty(ref _ptr);
+					Builder.ProcessAppend_Empty(ref _ptr, _ptr_bound);
 					return;
 				}
 
@@ -3037,7 +3213,7 @@ namespace CGDK
 				var obj_dictionary = (IDictionary)_object;
 
 				// 2) write -1 
-				*(Int32*)_ptr = obj_dictionary.Count;
+				Common.WriteChecked<Int32>(_ptr, _ptr_bound, obj_dictionary.Count);
 
 				// 3) update ptr
 				_ptr += sizeof(Int32);
@@ -3068,6 +3244,7 @@ namespace CGDK
 				Debug.Assert(type_create != null);
 
 				// 1) get count of list
+				Common.CheckRead(_count, sizeof(Int32));
 				Int32 item_count = *(Int32*)_ptr;
 
 				// 2) update ptr & count
@@ -3160,7 +3337,7 @@ namespace CGDK
 				// check) is null?
 				if (_object == null)
 				{
-					Builder.ProcessAppend_Empty(ref _ptr);
+					Builder.ProcessAppend_Empty(ref _ptr, _ptr_bound);
 					return;
 				}
 
@@ -3168,7 +3345,7 @@ namespace CGDK
 				var obj_dictionary = (IDictionary)_object;
 
 				// 2) write -1 
-				*(Int32*)_ptr = obj_dictionary.Count;
+				Common.WriteChecked<Int32>(_ptr, _ptr_bound, obj_dictionary.Count);
 
 				// 3) update ptr
 				_ptr += sizeof(Int32);
@@ -3190,6 +3367,7 @@ namespace CGDK
 				Debug.Assert(_ptr != 0);
 
 				// 1) get count of list
+				Common.CheckRead(_count, sizeof(Int32));
 				Int32 item_count = *(Int32*)_ptr;
 
 				// 2) update ptr & count
@@ -3322,7 +3500,7 @@ namespace CGDK
 				// check) is null?
 				if (_object == null)
 				{
-					Builder.ProcessAppend_Empty(ref _ptr);
+					Builder.ProcessAppend_Empty(ref _ptr, _ptr_bound);
 					return;
 				}
 
@@ -3330,7 +3508,7 @@ namespace CGDK
 				var obj_list = (List<V>)_object;
 
 				// 2) write count 
-				*(Int32*)_ptr = obj_list.Count;
+				Common.WriteChecked<Int32>(_ptr, _ptr_bound, obj_list.Count);
 
 				// 3) update ptr
 				_ptr += sizeof(Int32);
@@ -3354,6 +3532,7 @@ namespace CGDK
 				Debug.Assert(serializer_value != null);
 
 				// 1) get count of list
+				Common.CheckRead(_count, sizeof(Int32));
 				Int32 item_count = *(Int32*)_ptr;
 
 				// 2) update ptr & count
@@ -3368,7 +3547,8 @@ namespace CGDK
 				var obj = new List<V>();
 
 				// 4) set capacity
-				obj.Capacity = item_count;
+				Common.ValidateItemCount(item_count, _count, 0);
+				obj.Capacity = Math.Min(item_count, _count);
 
 				// 5) write items
 				while (item_count > 0)
@@ -3424,33 +3604,46 @@ namespace CGDK
 				// check) is null?
 				if (_object == null)
 				{
-					Builder.ProcessAppend_Empty(ref _ptr);
+					Builder.ProcessAppend_Empty(ref _ptr, _ptr_bound);
 					return;
 				}
 
 				// 1) write count 
-				*(Int32*)_ptr = _object.Count;
+				Common.WriteChecked<Int32>(_ptr, _ptr_bound, _object.Count);
 
 				// 2) update ptr
 				_ptr += sizeof(Int32);
 
-				// 3) write
+				// 3) write (V : sbyte, byte, short, ushort, int, uint, long, ulong, float, double, char - no padding)
+			#if NET5_0_OR_GREATER
+				// - bulk copy as bytes (no alignment requirement)
+				var source = MemoryMarshal.AsBytes(CollectionsMarshal.AsSpan(_object));
+				Common.CheckBound(_ptr, _ptr_bound, source.Length);
+				source.CopyTo(new Span<byte>((void*)_ptr, source.Length));
+				_ptr += source.Length;
+			#else
 				var iter_item = _object.GetEnumerator();
 				while (iter_item.MoveNext())
 				{
 					// - copy
-					*(V*)_ptr = iter_item.Current;
+					Common.WriteChecked(_ptr, _ptr_bound, iter_item.Current);
 
 					// - add ptr
 					_ptr += sizeof(V);
 				}
+			#endif
 			}
 			public unsafe List<V> ProcessExtract(ref long _ptr, ref int _count)
 			{
 				// check)
 				Debug.Assert(_ptr != 0);
 
+				// check)
+				if (_count < sizeof(Int32))
+					throw new OverflowException("buffer size is short");
+
 				// 1) get count of list
+				Common.CheckRead(_count, sizeof(Int32));
 				Int32 item_count = *(Int32*)_ptr;
 
 				// 2) update ptr & count
@@ -3461,31 +3654,66 @@ namespace CGDK
 				if (item_count == -1)
 					return default;
 
-				// 3) create list
-				var obj = new List<V>();
+				// check) item_count * sizeof(V) <= _count
+				Common.ValidateItemCount(item_count, _count, sizeof(V));
 
-				// 4) sub count
-				_count -= sizeof(V) * item_count;
+				// 3) create list & copy items
+				var size_items = item_count * sizeof(V);
+			#if NET8_0_OR_GREATER
+				// - bulk copy as bytes (no alignment requirement)
+				var obj = new List<V>(item_count);
+				CollectionsMarshal.SetCount(obj, item_count);
+				new ReadOnlySpan<byte>((void*)_ptr, size_items).CopyTo(MemoryMarshal.AsBytes(CollectionsMarshal.AsSpan(obj)));
+			#elif NETCOREAPP
+				// - bulk copy as bytes through List<V>.AddRange(ICollection<V>) -> ICollection<V>.CopyTo()
+				var obj = new List<V>(item_count);
+				var copier = BulkCopier.Get(_ptr, item_count);
+				obj.AddRange(copier);
+				copier.Reset();
+			#else
+				var obj = new List<V>(item_count);
+				for (var i = 0; i < item_count; ++i)
+					obj.Add(*(V*)(_ptr + i * sizeof(V)));
+			#endif
 
-				// 5) set capacity
-				obj.Capacity = item_count;
+				// 4) update ptr & count
+				_ptr += size_items;
+				_count -= size_items;
 
-				// 6) write items
-				while (item_count > 0)
-				{
-					// - add item
-					obj.Add(*(V*)_ptr);
-
-					// - update ptr
-					_ptr += sizeof(V);
-
-					// - count down
-					--item_count;
-				}
-
-				// return) 
+				// return)
 				return obj;
 			}
+		#if NETCOREAPP && !NET8_0_OR_GREATER
+			// - ICollection<V> over the buffer for List<V>.AddRange() (copies the bytes in CopyTo())
+			private sealed class BulkCopier : ICollection<V>
+			{
+				[ThreadStatic] private static BulkCopier? instance;
+				private long ptr;
+				private int count;
+
+				public static BulkCopier Get(long _ptr, int _count)
+				{
+					var copier = instance ??= new BulkCopier();
+					copier.ptr = _ptr;
+					copier.count = _count;
+					return copier;
+				}
+				public void Reset() { this.ptr = 0; this.count = 0; }
+
+				public int Count => this.count;
+				public bool IsReadOnly => true;
+				public unsafe void CopyTo(V[] _array, int _index)
+				{
+					new ReadOnlySpan<byte>((void*)this.ptr, this.count * sizeof(V)).CopyTo(MemoryMarshal.AsBytes(_array.AsSpan(_index, this.count)));
+				}
+				public void Add(V _item) => throw new NotSupportedException();
+				public void Clear() => throw new NotSupportedException();
+				public bool Contains(V _item) => throw new NotSupportedException();
+				public bool Remove(V _item) => throw new NotSupportedException();
+				public IEnumerator<V> GetEnumerator() => throw new NotSupportedException();
+				System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => throw new NotSupportedException();
+			}
+		#endif
 			public unsafe int ProcessGetSizeOf(List<V> _object)
 			{
 				// check)
@@ -3509,12 +3737,12 @@ namespace CGDK
 				// check) is null?
 				if (_object == null)
 				{
-					Builder.ProcessAppend_Empty(ref _ptr);
+					Builder.ProcessAppend_Empty(ref _ptr, _ptr_bound);
 					return;
 				}
 
 				// 1) write -1 
-				*(Int32*)_ptr = _object.Count;
+				Common.WriteChecked<Int32>(_ptr, _ptr_bound, _object.Count);
 
 				// 2) update ptr
 				_ptr += sizeof(Int32);
@@ -3532,6 +3760,7 @@ namespace CGDK
 				Debug.Assert(_ptr != 0);
 
 				// 1) get count of list
+				Common.CheckRead(_count, sizeof(Int32));
 				Int32 item_count = *(Int32*)_ptr;
 
 				// 2) update ptr & count
@@ -3546,6 +3775,7 @@ namespace CGDK
 				var obj = new List<string>();
 
 				// 4) set capacity
+				Common.ValidateItemCount(item_count, _count, sizeof(Int32));
 				obj.Capacity = item_count;
 
 				// 5) write items
@@ -3599,7 +3829,7 @@ namespace CGDK
 				// check) is null?
 				if (_object == null)
 				{
-					Builder.ProcessAppend_Empty(ref _ptr);
+					Builder.ProcessAppend_Empty(ref _ptr, _ptr_bound);
 					return;
 				}
 
@@ -3607,7 +3837,7 @@ namespace CGDK
 				var obj_list = (IList)_object;
 
 				// 2) write count 
-				*(Int32*)_ptr = obj_list.Count;
+				Common.WriteChecked<Int32>(_ptr, _ptr_bound, obj_list.Count);
 
 				// 3) update ptr
 				_ptr += sizeof(Int32);
@@ -3631,6 +3861,7 @@ namespace CGDK
 				Debug.Assert(serializer_value != null);
 
 				// 1) get count of list
+				Common.CheckRead(_count, sizeof(Int32));
 				Int32 item_count = *(Int32*)_ptr;
 
 				// 2) update ptr & count
@@ -3713,7 +3944,7 @@ namespace CGDK
 				// check) is null?
 				if (_object == null)
 				{
-					Builder.ProcessAppend_Empty(ref _ptr);
+					Builder.ProcessAppend_Empty(ref _ptr, _ptr_bound);
 					return;
 				}
 
@@ -3721,7 +3952,7 @@ namespace CGDK
 				var obj_list = (List<V>)_object;
 
 				// 2) write -1 
-				*(Int32*)_ptr = obj_list.Count;
+				Common.WriteChecked<Int32>(_ptr, _ptr_bound, obj_list.Count);
 
 				// 3) update ptr
 				_ptr += sizeof(Int32);
@@ -3734,6 +3965,7 @@ namespace CGDK
 				while (iter_item.MoveNext())
 				{
 					// - copy
+					Common.CheckBound(_ptr, _ptr_bound, sizeof(V));
 					*(V*)_ptr = iter_item.Current;
 
 					// - add ptr
@@ -3746,6 +3978,7 @@ namespace CGDK
 				Debug.Assert(_ptr != 0);
 
 				// 1) get count of list
+				Common.CheckRead(_count, sizeof(Int32));
 				Int32 item_count = *(Int32*)_ptr;
 
 				// 2) update ptr & count
@@ -3760,6 +3993,7 @@ namespace CGDK
 				var obj = new List<V>();
 
 				// 4) sub count
+				Common.ValidateItemCount(item_count, _count, sizeof(V));
 				_count -= sizeof(V) * item_count;
 
 				// 5) set capacity
@@ -3807,7 +4041,7 @@ namespace CGDK
 				// check) is null?
 				if (_object == null)
 				{
-					Builder.ProcessAppend_Empty(ref _ptr);
+					Builder.ProcessAppend_Empty(ref _ptr, _ptr_bound);
 					return;
 				}
 
@@ -3815,7 +4049,7 @@ namespace CGDK
 				var obj_list = (List<string>)_object;
 
 				// 2) write -1 
-				*(Int32*)_ptr = obj_list.Count;
+				Common.WriteChecked<Int32>(_ptr, _ptr_bound, obj_list.Count);
 
 				// 3) update ptr
 				_ptr += sizeof(Int32);
@@ -3833,6 +4067,7 @@ namespace CGDK
 				Debug.Assert(_ptr != 0);
 
 				// 1) get count of list
+				Common.CheckRead(_count, sizeof(Int32));
 				Int32 item_count = *(Int32*)_ptr;
 
 				// 2) update ptr & count
@@ -3847,6 +4082,7 @@ namespace CGDK
 				var obj = new List<string>();
 
 				// 4) set capacity
+				Common.ValidateItemCount(item_count, _count, sizeof(Int32));
 				obj.Capacity = item_count;
 
 				// 5) write items
@@ -3904,7 +4140,7 @@ namespace CGDK
 				// check) is null?
 				if (_object == null)
 				{
-					Builder.ProcessAppend_Empty(ref _ptr);
+					Builder.ProcessAppend_Empty(ref _ptr, _ptr_bound);
 					return;
 				}
 
@@ -3912,7 +4148,7 @@ namespace CGDK
 				var obj_list = (IList)_object;
 
 				// 2) write -1 
-				*(Int32*)_ptr = obj_list.Count;
+				Common.WriteChecked<Int32>(_ptr, _ptr_bound, obj_list.Count);
 
 				// 3) update ptr
 				_ptr += sizeof(Int32);
@@ -3939,6 +4175,7 @@ namespace CGDK
 				Debug.Assert(serializer_value != null);
 
 				// 1) get count of list
+				Common.CheckRead(_count, sizeof(Int32));
 				Int32 item_count = *(Int32*)_ptr;
 
 				// 2) update ptr & count
@@ -4046,7 +4283,7 @@ namespace CGDK
 				// check) is null?
 				if (_object == null)
 				{
-					Builder.ProcessAppend_Empty(ref _ptr);
+					Builder.ProcessAppend_Empty(ref _ptr, _ptr_bound);
 					return;
 				}
 
@@ -4175,7 +4412,7 @@ namespace CGDK
 				// check) is null?
 				if (_object == null)
 				{
-					Builder.ProcessAppend_Empty(ref _ptr);
+					Builder.ProcessAppend_Empty(ref _ptr, _ptr_bound);
 					return;
 				}
 
@@ -4276,15 +4513,15 @@ namespace CGDK
 
 		internal class Builder
 		{
-			public static unsafe void ProcessAppend_Empty(ref long _ptr)
+			public static unsafe void ProcessAppend_Empty(ref long _ptr, long _ptr_bound)
 			{
-				*(int*)_ptr = -1;
+				Common.WriteChecked<int>(_ptr, _ptr_bound, -1);
 				_ptr += sizeof(int);
 			}
 
-			public static unsafe void ProcessAppend_Zero(ref long _ptr)
+			public static unsafe void ProcessAppend_Zero(ref long _ptr, long _ptr_bound)
 			{
-				*(int*)_ptr = 0;
+				Common.WriteChecked<int>(_ptr, _ptr_bound, 0);
 				_ptr += sizeof(int);
 			}
 
@@ -4360,7 +4597,7 @@ namespace CGDK
 				if (_type.IsPrimitive)
 					result = BuildSerailizer_Primitive_object(_type);
 				else if (_type.IsEnum)
-					result = new SerializerEnum_object();
+					result = new SerializerEnum_object(_type);
 				else if (_type.IsValueType)
 					result = BuildSerailizer_ValueType_object(_type);
 				else if (typeof(string).Equals(_type))
@@ -5518,6 +5755,36 @@ namespace CGDK
 			static public readonly IBase<List<V>> instance = Builder.ProcessSerializer_List<V>();
 		}
 
+		// - user serializer registered by Custom.RegisterSerializer() : the bound check is unknown -> checks its size before it writes
+		internal sealed class SerializerSizeChecked<T> : IBase<T>
+		{
+			public SerializerSizeChecked(IBase<T> _serializer) { this.serializer = _serializer; }
+
+			public void ProcessAppend(ref long _ptr, long _ptr_bound, T _object)
+			{
+				Common.CheckBound(_ptr, _ptr_bound, this.serializer.ProcessGetSizeOf(_object));
+				this.serializer.ProcessAppend(ref _ptr, _ptr_bound, _object);
+			}
+			public T ProcessExtract(ref long _ptr, ref int _count) { return this.serializer.ProcessExtract(ref _ptr, ref _count); }
+			public int ProcessGetSizeOf(T _object) { return this.serializer.ProcessGetSizeOf(_object); }
+
+			private readonly IBase<T> serializer;
+		}
+		internal sealed class SerializerSizeChecked_object : IBase<object>
+		{
+			public SerializerSizeChecked_object(IBase<object> _serializer) { this.serializer = _serializer; }
+
+			public void ProcessAppend(ref long _ptr, long _ptr_bound, object _object)
+			{
+				Common.CheckBound(_ptr, _ptr_bound, this.serializer.ProcessGetSizeOf(_object));
+				this.serializer.ProcessAppend(ref _ptr, _ptr_bound, _object);
+			}
+			public object ProcessExtract(ref long _ptr, ref int _count) { return this.serializer.ProcessExtract(ref _ptr, ref _count); }
+			public int ProcessGetSizeOf(object _object) { return this.serializer.ProcessGetSizeOf(_object); }
+
+			private readonly IBase<object> serializer;
+		}
+
 		/// <summary>
 		/// 
 		/// </summary>
@@ -5530,7 +5797,7 @@ namespace CGDK
 			/// <param name="_custom_stablilzer">등록할 Serializer</param>
 			public static void RegisterSerializer<T>(IBase<T> _custom_stablilzer)
 			{
-				Builder.ProcessRegisterCustomSerializer<T>(_custom_stablilzer);
+				Builder.ProcessRegisterCustomSerializer<T>(_custom_stablilzer == null ? _custom_stablilzer : new SerializerSizeChecked<T>(_custom_stablilzer));
 			}
 
 			/// <summary>
@@ -5540,8 +5807,479 @@ namespace CGDK
 			/// <param name="_custom_stablilzer">등록할 Serializer</param>
 			public static void RegisterSerializer<T>(IBase<object> _custom_stablilzer)
 			{
-				Builder.ProcessRegisterCustomSerializer<T>(_custom_stablilzer);
+				Builder.ProcessRegisterCustomSerializer<T>(_custom_stablilzer == null ? _custom_stablilzer : new SerializerSizeChecked_object(_custom_stablilzer));
 			}
+
+			/// <summary>
+			/// CGDK.buffer.Generator가 생성한 Serializer를 등록한다.(T 인터페이스 Serializer)
+			/// </summary>
+			/// <remarks>
+			/// 버퍼의 경계(_ptr_bound)를 모든 쓰기에서 확인하는 Serializer만 등록해야 한다.
+			/// </remarks>
+			public static void RegisterGeneratedSerializer<T>(IBase<T> _serializer)
+			{
+				Builder.ProcessRegisterCustomSerializer<T>(_serializer);
+			}
+
+			/// <summary>
+			/// CGDK.buffer.Generator가 생성한 Serializer를 등록한다.(object 인터페이스 Serializer)
+			/// </summary>
+			/// <remarks>
+			/// 버퍼의 경계(_ptr_bound)를 모든 쓰기에서 확인하는 Serializer만 등록해야 한다.
+			/// </remarks>
+			public static void RegisterGeneratedSerializer<T>(IBase<object> _serializer)
+			{
+				Builder.ProcessRegisterCustomSerializer<T>(_serializer);
+			}
+
+		}
+
+		/// <summary>
+		/// 직렬화 형식(serialized format)의 hash를 구한다. (C++ CGDK::get_type_hash_of&lt;T&gt;()와 같은 값)
+		/// </summary>
+		/// <remarks>
+		/// - 값(value)이 아니라 데이터형의 직렬화 형식(wire에 실제로 쓰여지는 형식)에 대한 hash다.<br/>
+		///   ex) if (CGDK.buffer.GetTypeHashOf&lt;foo&gt;() != hash_received) -> 상대방의 foo가 다르다.<br/>
+		/// - 32 bits(Get) 혹은 64 bits(Get64)<br/>
+		/// - FNV-1a(각 값을 8 byte little endian으로 섞음) + murmur3 fmix64. 32 bits는 (uint)(hash ^ (hash &gt;&gt; 32))<br/>
+		/// - C++ 대응 형식<br/>
+		///   sbyte/short/int/long       = int8_t/int16_t/int32_t/int64_t<br/>
+		///   byte/ushort/uint/ulong     = uint8_t/uint16_t/uint32_t/uint64_t<br/>
+		///   float/double/bool          = float/double/bool<br/>
+		///   char                       = char16_t<br/>
+		///   string                     = std::u16string<br/>
+		///   T[], List&lt;T&gt;, IList&lt;T&gt;, ICollection&lt;T&gt;, IReadOnlyList&lt;T&gt;, HashSet&lt;T&gt;(ISet&lt;T&gt;) = std::vector&lt;T&gt;, std::list&lt;T&gt;, std::set&lt;T&gt; (COUNT + elements)<br/>
+		///   Dictionary&lt;K,V&gt;, IDictionary&lt;K,V&gt;, IReadOnlyDictionary&lt;K,V&gt; = std::map&lt;K,V&gt;, std::unordered_map&lt;K,V&gt;<br/>
+		///   CGDK.buffer                = CGDK::buffer/shared_buffer/buffer_view<br/>
+		///   enum : X                   = enum class : X<br/>
+		///   struct                     = ENABLE_STRUCT_SERIALIZABLE 구조체 (직렬화되는 멤버들, 순서대로)<br/>
+		///   [Serializable] class       = Ibuffer_serializable + DEFINE_BUFFER_SERIALIZE(직렬화되는 멤버들)<br/>
+		///   DateTime                   = 8 bytes memcpy-able 형 (ex: std::chrono::system_clock::time_point)<br/>
+		///   Vector2/3/4, Plane, Quaternion, Matrix3x2, Matrix4x4 = 같은 크기의 memcpy-able float 구조체<br/>
+		/// - struct/class의 멤버는 실제 사용되는 serializer와 같다.<br/>
+		///   CGDK.buffer.Generator가 만든 serializer(Generator.Initialize()로 등록)는 생성기가 등록한 멤버 목록(RegisterGenerated),<br/>
+		///   그 외에는 reflection serializer의 규칙(struct: public field, class: 부모 먼저 [Field] field)을 따른다.<br/>
+		/// - 이미 hash 중인 class를 다시 참조(재귀)하면 C++의 포인터(T*, object_ptr&lt;T&gt;, std::shared_ptr&lt;T&gt;)로 간주한다.<br/>
+		///   ex) class Node { [Field] Node next; [Field] List&lt;Node&gt; children; }<br/>
+		///    == class Node : Ibuffer_serializable { std::shared_ptr&lt;Node&gt; next; std::vector&lt;std::shared_ptr&lt;Node&gt;&gt; children; }<br/>
+		///   그 외의 class 멤버는 값(value)으로 포함된 Ibuffer_serializable로 간주한다.<br/>
+		/// - 그 외의 형은 Register&lt;T&gt;()로 hash를 등록해야 한다. (C++ serializer_hash&lt;T&gt; 특수화의 _get_hash() 값)<br/>
+		/// - Get&lt;T&gt;()/Get64&lt;T&gt;()는 형별 정적 cache로 처리되므로 두번째 호출부터는 reflection이나 dictionary 검색이 없다.
+		/// </remarks>
+		public static class TypeHash
+		{
+			/// <summary>
+			/// T의 32 bits 형식 hash (C++ get_type_hash_of&lt;T&gt;())
+			/// </summary>
+			public static uint Get<T>()
+			{
+				var hash = Get64<T>();
+				return (uint)(hash ^ (hash >> 32));
+			}
+			/// <summary>
+			/// T의 64 bits 형식 hash (C++ get_type_hash_of&lt;T, uint64_t&gt;())
+			/// </summary>
+			public static ulong Get64<T>()
+			{
+				// 1) cached? (hot path)
+				if (System.Threading.Volatile.Read(ref Cache<T>.version) == version_registration)
+					return Cache<T>.hash;
+
+				// 2) calculate and cache
+				return ProcessCacheMiss<T>();
+			}
+			/// <summary>
+			/// _type의 32 bits 형식 hash
+			/// </summary>
+			public static uint Get(Type _type)
+			{
+				var hash = Get64(_type);
+				return (uint)(hash ^ (hash >> 32));
+			}
+			/// <summary>
+			/// _type의 64 bits 형식 hash
+			/// </summary>
+			public static ulong Get64(Type _type)
+			{
+				// check)
+				if (_type == null)
+					throw new ArgumentNullException(nameof(_type));
+
+				lock (lockable)
+				{
+					// 1) cached?
+					ulong hash;
+					if (dictionary_hash.TryGetValue(_type, out hash))
+						return hash;
+
+					// 2) generated constant or calculate
+					LayoutInfo layout;
+					if (dictionary_layout.TryGetValue(_type, out layout) && layout.has_hash)
+						hash = layout.hash;
+					else
+						hash = Finalize(ProcessGetHash(_type, new List<Type>(), true));
+
+					// 3) cache
+					dictionary_hash[_type] = hash;
+
+					// return)
+					return hash;
+				}
+			}
+			/// <summary>
+			/// cache와 생성기의 상수를 쓰지 않고 hash를 계산한다. (검증용)
+			/// </summary>
+			/// <param name="_type">대상 데이터형</param>
+			/// <param name="_use_generated_layout">true면 생성기가 등록한 멤버 목록을 사용하고 false면 reflection serializer 규칙만 사용한다.</param>
+			public static ulong Calculate64(Type _type, bool _use_generated_layout)
+			{
+				// check)
+				if (_type == null)
+					throw new ArgumentNullException(nameof(_type));
+
+				lock (lockable)
+				{
+					return Finalize(ProcessGetHash(_type, new List<Type>(), _use_generated_layout));
+				}
+			}
+			/// <summary>
+			/// 직접 처리할 수 없는 형의 hash를 등록한다. (C++ serializer_hash&lt;T&gt;::_get_hash()에 해당하는 finalize 전의 값)
+			/// </summary>
+			public static void Register<T>(ulong _hash)
+			{
+				lock (lockable)
+				{
+					dictionary_custom[typeof(T)] = _hash;
+					ProcessInvalidate();
+				}
+			}
+			/// <summary>
+			/// CGDK.buffer.Generator가 생성한 serializer의 멤버 목록을 등록한다. (생성된 Generator.Initialize()에서 호출된다.)
+			/// </summary>
+			/// <param name="_type">대상 데이터형</param>
+			/// <param name="_is_class">class(Ibuffer_serializable)면 true, struct면 false</param>
+			/// <param name="_member_types">직렬화되는 멤버들의 데이터형(순서대로)</param>
+			public static void RegisterGenerated(Type _type, bool _is_class, Type[] _member_types)
+			{
+				ProcessRegisterGenerated(_type, _is_class, _member_types, false, 0);
+			}
+			/// <summary>
+			/// CGDK.buffer.Generator가 생성한 serializer의 멤버 목록과 컴파일 시간에 계산한 64 bits hash를 등록한다.
+			/// </summary>
+			public static void RegisterGenerated(Type _type, bool _is_class, Type[] _member_types, ulong _hash64)
+			{
+				ProcessRegisterGenerated(_type, _is_class, _member_types, true, _hash64);
+			}
+
+			// - per type cache (version == version_registration -> valid)
+			private static class Cache<T>
+			{
+				public static ulong hash;
+				public static int version;
+			}
+			private static ulong ProcessCacheMiss<T>()
+			{
+				lock (lockable)
+				{
+					var version = version_registration;
+					var hash = Get64(typeof(T));
+					Cache<T>.hash = hash;
+					System.Threading.Volatile.Write(ref Cache<T>.version, version);
+					return hash;
+				}
+			}
+			private static void ProcessRegisterGenerated(Type _type, bool _is_class, Type[] _member_types, bool _has_hash, ulong _hash64)
+			{
+				// check)
+				if (_type == null)
+					throw new ArgumentNullException(nameof(_type));
+				if (_member_types == null)
+					throw new ArgumentNullException(nameof(_member_types));
+
+				lock (lockable)
+				{
+					dictionary_layout[_type] = new LayoutInfo { is_class = _is_class, member_types = (Type[])_member_types.Clone(), has_hash = _has_hash, hash = _hash64 };
+					ProcessInvalidate();
+				}
+			}
+			private static void ProcessInvalidate()
+			{
+				dictionary_hash.Clear();
+				System.Threading.Volatile.Write(ref version_registration, version_registration + 1);
+			}
+
+			// - FNV-1a (8 bytes, little endian)
+			private static ulong Mix(ulong _hash, ulong _value)
+			{
+				for (int i = 0; i < 8; ++i)
+				{
+					_hash ^= (_value >> (i * 8)) & 0xff;
+					_hash *= FNV_PRIME;
+				}
+				return _hash;
+			}
+			private static ulong Mix(ulong _hash, ulong _v1, ulong _v2) { return Mix(Mix(_hash, _v1), _v2); }
+			private static ulong Mix(ulong _hash, ulong _v1, ulong _v2, ulong _v3) { return Mix(Mix(Mix(_hash, _v1), _v2), _v3); }
+
+			// - murmur3 fmix64
+			private static ulong Finalize(ulong _hash)
+			{
+				_hash ^= _hash >> 33;
+				_hash *= 0xff51afd7ed558ccdUL;
+				_hash ^= _hash >> 33;
+				_hash *= 0xc4ceb9fe1a85ec53UL;
+				_hash ^= _hash >> 33;
+				return _hash;
+			}
+
+			// - hash of _type (_stack : types being hashed, for the recursive types)
+			//   (CGDK.buffer.Generator의 TypeHashCalculator와 같은 규칙, 같은 순서여야 한다.)
+			private static ulong ProcessGetHash(Type _type, List<Type> _stack, bool _use_generated_layout)
+			{
+				// 1) recursion (only struct/class, containers are hashed again with their elements)
+				//    - class  : C++ T*, object_ptr<T>, std::shared_ptr<T> -> mix(NULLABLE, mix(RECURSION, index))
+				//    - struct : C++ T in a container (std::vector<T>)  -> mix(RECURSION, index)
+				var index = _stack.IndexOf(_type);
+				if (index >= 0 && IsRecursionTarget(_type, _use_generated_layout))
+				{
+					var hash_recursion = Mix(FNV_OFFSET, KIND_RECURSION, (ulong)index);
+					return (_type.IsValueType) ? hash_recursion : Mix(FNV_OFFSET, KIND_NULLABLE, hash_recursion);
+				}
+
+				// 2) push
+				_stack.Add(_type);
+
+				try
+				{
+					return ProcessGetHashRule(_type, _stack, _use_generated_layout);
+				}
+				finally
+				{
+					// 3) pop
+					_stack.RemoveAt(_stack.Count - 1);
+				}
+			}
+			private static ulong ProcessGetHashRule(Type _type, List<Type> _stack, bool _use_generated_layout)
+			{
+				// 1) registered
+				ulong hash_custom;
+				if (dictionary_custom.TryGetValue(_type, out hash_custom))
+					return hash_custom;
+
+				// 2) generated serializer (member list registered by CGDK.buffer.Generator)
+				LayoutInfo layout;
+				if (_use_generated_layout && dictionary_layout.TryGetValue(_type, out layout))
+				{
+					var hash = Mix(FNV_OFFSET, layout.is_class ? KIND_OBJECT : KIND_STRUCT);
+					foreach (var iter in layout.member_types)
+						hash = Mix(hash, ProcessGetHash(iter, _stack, _use_generated_layout));
+					return Mix(hash, (ulong)layout.member_types.Length);
+				}
+
+				// 3) enum
+				if (_type.IsEnum)
+					return Mix(FNV_OFFSET, KIND_ENUM, ProcessGetHash(Enum.GetUnderlyingType(_type), _stack, _use_generated_layout));
+
+				// 4) primitive
+				if (_type == typeof(bool))		return Mix(FNV_OFFSET, KIND_BOOL);
+				if (_type == typeof(char))		return Mix(FNV_OFFSET, KIND_CHAR, 2);
+				if (_type == typeof(sbyte))		return Mix(FNV_OFFSET, KIND_INT, 1);
+				if (_type == typeof(byte))		return Mix(FNV_OFFSET, KIND_UINT, 1);
+				if (_type == typeof(short))		return Mix(FNV_OFFSET, KIND_INT, 2);
+				if (_type == typeof(ushort))	return Mix(FNV_OFFSET, KIND_UINT, 2);
+				if (_type == typeof(int))		return Mix(FNV_OFFSET, KIND_INT, 4);
+				if (_type == typeof(uint))		return Mix(FNV_OFFSET, KIND_UINT, 4);
+				if (_type == typeof(long))		return Mix(FNV_OFFSET, KIND_INT, 8);
+				if (_type == typeof(ulong))		return Mix(FNV_OFFSET, KIND_UINT, 8);
+				if (_type == typeof(float))		return Mix(FNV_OFFSET, KIND_FLOAT, 4);
+				if (_type == typeof(double))	return Mix(FNV_OFFSET, KIND_FLOAT, 8);
+
+				// 5) string (UTF-16 = std::u16string)
+				if (_type == typeof(string))
+					return Mix(FNV_OFFSET, KIND_STRING, 2);
+
+				// 6) buffer
+				if (_type == typeof(CGDK.buffer))
+					return Mix(FNV_OFFSET, KIND_BUFFER);
+
+				// 7) raw (memcpy-able) types
+				var size_raw = GetRawSize(_type);
+				if (size_raw != 0)
+					return Mix(FNV_OFFSET, KIND_RAW, size_raw);
+
+				// 8) array (COUNT + elements)
+				if (_type.IsArray)
+				{
+					var type_element = _type.GetElementType();
+					if (_type.GetArrayRank() != 1 || type_element == null)
+						throw new NotSupportedException("[CGDK.buffer] TypeHash: multi-dimensional array is not supported (" + _type.FullName + ")");
+
+					return Mix(FNV_OFFSET, KIND_SEQUENCE, ProcessGetHash(type_element, _stack, _use_generated_layout));
+				}
+
+				// 9) dictionary (COUNT + key/value)
+				if (typeof(System.Collections.IDictionary).IsAssignableFrom(_type) || IsGenericInterfaceOf(_type, interfaces_map))
+				{
+					var args = GetGenericInterfaceArguments(_type, interfaces_map);
+					if (args.Length == 0)
+						throw new NotSupportedException("[CGDK.buffer] TypeHash: non generic dictionary is not supported (" + _type.FullName + ")");
+
+					var hash_key = ProcessGetHash(args[0], _stack, _use_generated_layout);
+					var hash_value = ProcessGetHash(args[1], _stack, _use_generated_layout);
+					return Mix(FNV_OFFSET, KIND_MAP, hash_key, hash_value);
+				}
+
+				// 10) list, set (COUNT + elements)
+				if (typeof(System.Collections.IList).IsAssignableFrom(_type) || IsGenericInterfaceOf(_type, interfaces_sequence) || GetGenericInterfaceArguments(_type, interfaces_set).Length != 0)
+				{
+					var args = GetGenericInterfaceArguments(_type, interfaces_sequence);
+					if (args.Length == 0)
+						throw new NotSupportedException("[CGDK.buffer] TypeHash: non generic list is not supported (" + _type.FullName + ")");
+
+					return Mix(FNV_OFFSET, KIND_SEQUENCE, ProcessGetHash(args[0], _stack, _use_generated_layout));
+				}
+
+				// 11) struct (ENABLE_STRUCT_SERIALIZABLE) - same as the reflection struct serializer
+				if (_type.IsValueType)
+				{
+					if (_type.IsPrimitive || Nullable.GetUnderlyingType(_type) != null)
+						throw new NotSupportedException("[CGDK.buffer] TypeHash: not supported type (" + _type.FullName + ")");
+
+					var hash = Mix(FNV_OFFSET, KIND_STRUCT);
+					ulong count = 0;
+					foreach (var iter in _type.GetFields(BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Public))
+					{
+						if (iter.GetCustomAttributes(typeof(CGDK.Attribute.Field), false).Where(x => ((CGDK.Attribute.Field)x).IsSerializable == false).Any())
+							continue;
+						if (iter.IsStatic || iter.IsPublic == false)
+							continue;
+
+						hash = Mix(hash, ProcessGetHash(iter.FieldType, _stack, _use_generated_layout));
+						++count;
+					}
+					return Mix(hash, count);
+				}
+
+				// 12) class (Ibuffer_serializable + DEFINE_BUFFER_SERIALIZE) - same as the reflection class serializer
+				if (_type.IsClass && _type.GetCustomAttributes(typeof(CGDK.Attribute.Serializable), true).Length != 0)
+				{
+					var hash = Mix(FNV_OFFSET, KIND_OBJECT);
+					ulong count = 0;
+					ProcessGetHashClassMembers(_type, _stack, _use_generated_layout, ref hash, ref count);
+					return Mix(hash, count);
+				}
+
+				// 13) not supported
+				throw new NotSupportedException("[CGDK.buffer] TypeHash: not supported type (" + _type.FullName + "). use TypeHash.Register<T>()");
+			}
+			private static void ProcessGetHashClassMembers(Type _type, List<Type> _stack, bool _use_generated_layout, ref ulong _hash, ref ulong _count)
+			{
+				// check) same as the class serializer
+				if (_type.GetCustomAttributes(typeof(CGDK.Attribute.Serializable), true).Length == 0)
+					throw new NotSupportedException("[CGDK.buffer] TypeHash: class is not CGDK.serializable (" + _type.FullName + ")");
+
+				// 1) members of the base class first
+				if (_type.BaseType != null && _type.BaseType.BaseType != null)
+					ProcessGetHashClassMembers(_type.BaseType, _stack, _use_generated_layout, ref _hash, ref _count);
+
+				// 2) [CGDK.Attribute.Field] members
+				foreach (var iter in _type.GetFields(BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly))
+				{
+					if (iter.GetCustomAttributes(typeof(CGDK.Attribute.Field), false).Where(x => ((CGDK.Attribute.Field)x).IsSerializable).Any() == false)
+						continue;
+
+					_hash = Mix(_hash, ProcessGetHash(iter.FieldType, _stack, _use_generated_layout));
+					++_count;
+				}
+			}
+			private static bool IsRecursionTarget(Type _type, bool _use_generated_layout)
+			{
+				if (dictionary_custom.ContainsKey(_type))
+					return false;
+				if (_use_generated_layout && dictionary_layout.ContainsKey(_type))
+					return true;
+				if (_type.IsArray
+				 || typeof(System.Collections.IDictionary).IsAssignableFrom(_type) || IsGenericInterfaceOf(_type, interfaces_map)
+				 || typeof(System.Collections.IList).IsAssignableFrom(_type) || IsGenericInterfaceOf(_type, interfaces_sequence) || GetGenericInterfaceArguments(_type, interfaces_set).Length != 0)
+					return false;
+				return true;
+			}
+			private static ulong GetRawSize(Type _type)
+			{
+				if (_type == typeof(DateTime))
+					return 8;
+
+				if (_type.Namespace != "System.Numerics")
+					return 0;
+
+				switch (_type.Name)
+				{
+				case "Vector2":		return 8;
+				case "Vector3":		return 12;
+				case "Vector4":		return 16;
+				case "Plane":		return 16;
+				case "Quaternion":	return 16;
+				case "Matrix3x2":	return 24;
+				case "Matrix4x4":	return 64;
+				default:			return 0;
+				}
+			}
+			private static bool IsGenericInterfaceOf(Type _type, Type[] _interfaces)
+			{
+				return _type.IsInterface && _type.IsGenericType && Array.IndexOf(_interfaces, _type.GetGenericTypeDefinition()) >= 0;
+			}
+			private static Type[] GetGenericInterfaceArguments(Type _type, Type[] _interfaces)
+			{
+				foreach (var iter_interface in _interfaces)
+				{
+					if (_type.IsGenericType && _type.GetGenericTypeDefinition() == iter_interface)
+						return _type.GetGenericArguments();
+
+					foreach (var iter in _type.GetInterfaces())
+					{
+						if (iter.IsGenericType && iter.GetGenericTypeDefinition() == iter_interface)
+							return iter.GetGenericArguments();
+					}
+				}
+
+				return Type.EmptyTypes;
+			}
+
+			private struct LayoutInfo
+			{
+				public bool		is_class;
+				public Type[]	member_types;
+				public bool		has_hash;
+				public ulong	hash;
+			}
+
+			private const ulong FNV_OFFSET			 = 0xcbf29ce484222325UL;
+			private const ulong FNV_PRIME			 = 0x00000100000001b3UL;
+			private const ulong KIND_BOOL			 = 1;
+			private const ulong KIND_CHAR			 = 2;
+			private const ulong KIND_INT			 = 3;
+			private const ulong KIND_UINT			 = 4;
+			private const ulong KIND_FLOAT			 = 5;
+			private const ulong KIND_ENUM			 = 6;
+			private const ulong KIND_RAW			 = 7;
+			private const ulong KIND_STRING			 = 8;
+			private const ulong KIND_BUFFER			 = 10;
+			private const ulong KIND_SEQUENCE		 = 13;
+			private const ulong KIND_MAP			 = 14;
+			private const ulong KIND_STRUCT			 = 15;
+			private const ulong KIND_OBJECT			 = 16;
+			private const ulong KIND_NULLABLE		 = 17;
+			private const ulong KIND_RECURSION		 = 19;
+
+			private static readonly Type[] interfaces_map = { typeof(IDictionary<,>), typeof(IReadOnlyDictionary<,>) };
+			private static readonly Type[] interfaces_sequence = { typeof(IList<>), typeof(ICollection<>), typeof(IReadOnlyList<>), typeof(IReadOnlyCollection<>), typeof(ISet<>) };
+			private static readonly Type[] interfaces_set = { typeof(ISet<>) };
+
+			private static readonly object lockable = new object();
+			private static int version_registration = 1;
+			private static readonly Dictionary<Type, ulong> dictionary_hash = new Dictionary<Type, ulong>();
+			private static readonly Dictionary<Type, ulong> dictionary_custom = new Dictionary<Type, ulong>();
+			private static readonly Dictionary<Type, LayoutInfo> dictionary_layout = new Dictionary<Type, LayoutInfo>();
 		}
 	}
 }
