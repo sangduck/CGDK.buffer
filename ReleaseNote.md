@@ -1,3 +1,93 @@
+## CGDK 3.23 (2026.12.1)
+   3.22 이후 변경(SVN r11653 ~ r12162)을 정리했습니다.
+
+   #### (C++)
+   * 버그 수정
+     - ``validate_message``: 메시지가 중간 버퍼 끝에서 딱 끝나면 다음 버퍼로 넘어가지 않던 문제, 빈 버퍼/``_count`` 0/헤더 부족 처리 수정.
+     - ``extract(std::tuple)`` 컴파일 오류 수정(``std::tie``의 lvalue/rvalue/const, 값 tuple 지원). ``extract_to<shared_buffer>`` 컴파일 오류 수정.
+     - ``front<buffer>``/``front<buffer_view>``/``front<shared_buffer>``의 모호한 특수화 제거.
+     - ``shared_buffer``에서 ``extract<shared_buffer>()``는 복사 대신 원본 source를 공유(bound는 중첩 영역으로 제한).
+     - GCC에서 ``<span>``을 cgdk 뒤에 include하면 ``std::span``이 포인터째 직렬화되던 문제 수정(``<version>`` include).
+     - ``char16_t``/``char32_t`` 문자열 trait 누락 수정, null 문자열 포인터는 int32(-1)로 직렬화.
+     - ``front<std::basic_string<T>>()``가 중간 NUL 뒤 내용을 잃던 문제, vector 계열의 비정상 음수 개수 수정.
+     - 경계 검사의 음수·부호 비교 수정(``operator-``/``operator+`` 등의 ``_CGD_BUFFER_BOUND_CHECK``).
+   * 이식성
+     - Linux(g++) 빌드 오류 수정(``is_source_unique``, 멤버 템플릿 호출의 ``template`` 키워드).
+     - Unreal 빌드에서 ``shared_buffer``가 ``TSharedPtr<Imemory>``를 사용(``_UNREAL``). 기존 ``_CGDK``/standalone 경로는 변경 없음.
+   * 성능
+     - ``ENABLE_STRUCT_SERIALIZABLE`` 고정 크기 struct: 범위 검사 1회 + ``memcpy``(wire 형식 동일).
+     - 고정 크기 원소 컨테이너(vector/array/list/deque/set)는 범위 검사 1회. memcpy 가능한 vector 역직렬화는 ``assign()``, map은 ``emplace_hint``.
+     - ``extract_text``는 ``memchr``/``char_traits::find``, ``append_text_hex``는 SSE2/AVX2(``CGDK_BUFFER_NO_SIMD``로 끔), ``append_text``의 숫자는 ``std::to_chars``.
+   * 테스트
+     - 기능 테스트 458개(GCC 15 / MSVC), 줄 커버리지 97.5%(gcov). C#과의 양방향 교차 검증 fixture 추가.
+     - Google Benchmark 벤치마크 197개 추가(``unit_test/unit_test.benchmark.google``). Google Benchmark가 없으면 이 대상만 건너뛰고, ``-DCGDK_BUFFER_FETCH_GOOGLE_BENCHMARK=ON``이면 FetchContent로 받습니다.
+
+   #### (C#)
+   * 버그 수정
+     - 세 구현(.NET/.NET core/.NET framework)의 범위 검사, 상대 커서, 중첩 버퍼 Offset·길이 검증 수정.
+     - ``Matrix4x4`` 마지막 요소 오프셋, UTF-16 용량 검사, 컬렉션 codec 선택, 배열 추출, Dictionary 형 변환 수정.
+   * 쓰기·읽기 경계 확인
+     - ``Append``가 미리 ``GetSizeOf``로 크기를 계산하지 않고 모든 쓰기에서 경계를 확인합니다(생성기 코드 포함). 버퍼가 부족하면 ``OverflowException``이며 버퍼 상태는 바뀌지 않습니다.
+     - 역직렬화 전 남은 크기와 요소 개수를 확인합니다. ``Dictionary`` 개수 검사의 int 곱셈 오버플로 수정.
+   * 성능
+     - 기본형 ``List<T>``는 바이트 단위 일괄 복사(.NET 8+ ``CollectionsMarshal.SetCount``), 기본형 배열은 ``GC.AllocateUninitializedArray``.
+     - ``buffer.NET``은 net6.0/net8.0/net10.0 multi-target(``dll\``에는 기존처럼 net6.0).
+   * type hash
+     - C++ ``get_type_hash_of``와 같은 값을 내는 ``GetTypeHashOf<T>()``/``GetTypeHashOf64<T>()`` 추가. 생성기가 컴파일 시간에 계산합니다.
+   * __wire 형식 변경: enum__
+     - 기반 형의 크기만큼 기록합니다(C++ ``enum class : intN_t``와 동일). int/uint 기반 enum은 그대로이며, 그 외 기반 형의 enum은 이전 C# 버전과 호환되지 않습니다.
+   * 비교 패키지 갱신: MemoryPack 1.22.0, MessagePack 3.1.12, protobuf-net 3.4.40.
+   * 테스트
+     - 기능 테스트 531개, 줄 96% / 분기 90% 이상 커버리지 검사.
+     - BenchmarkDotNet 벤치마크 277개 추가(``unit_test/unit_test.benchmark``, .NET 8/.NET 10, MemoryPack 1.22.0 비교).
+
+   #### 벤치마크 결과 (2026.12.1, Windows 11 x64)
+   C#은 BenchmarkDotNet ShortRun(케이스별 별도 프로세스), C++은 Google Benchmark(MSVC Release, 0.5초 × 3회 중앙값, r12162)입니다. 값은 평균 시간이며 짧은 측정이라 ±10% 정도의 오차를 감안해야 합니다.
+
+   * C# vs MemoryPack (.NET 10, ×는 MemoryPack 시간 / CGDK 시간, 1보다 크면 CGDK가 빠름)
+
+     | 케이스 | CGDK | MemoryPack | × |
+     |---|---:|---:|---:|
+     | ser struct x10 | 4.2 ns | 13.7 ns | 3.3 |
+     | de struct x10 | 1.3 ns | 13.8 ns | 10.8 |
+     | ser class composite | 15.6 ns | 53.9 ns | 3.5 |
+     | de class composite | 52.9 ns | 76.4 ns | 1.4 |
+     | ser string 1024 (한글) | 14.8 ns | 466.4 ns | 31.5 |
+     | de string 1024 (한글) | 64.5 ns | 635.4 ns | 9.9 |
+     | ser List<int> 1000 | 21.5 ns | 32.3 ns | 1.5 |
+     | de List<int> 1000 | 127.6 ns | 131.7 ns | 1.0 |
+     | ser List<string> 1000 | 1.8 µs | 9.2 µs | 5.0 |
+     | de List<string> 1000 | 5.3 µs | 13.0 µs | 2.4 |
+     | ser Dictionary<string,string> 1000 | 4.1 µs | 17.2 µs | 4.2 |
+     | de Dictionary<string,string> 1000 | 17.9 µs | 27.9 µs | 1.6 |
+     | ser byte[] 1MB | 13.8 µs | 12.7 µs | 0.9 |
+     | ser List<struct x10> 1000 | 65.4 µs | 5.5 µs | 0.08 |
+     | de List<struct x10> 1000 | 74.3 µs | 7.1 µs | 0.10 |
+     | de List<class composite> 256 | 24.2 µs | 17.5 µs | 0.72 |
+
+     - CGDK의 string은 UTF-16을 그대로 복사하고 MemoryPack은 UTF-8로 변환하므로, 한글·긴 문자열에서 차이가 큽니다(대신 CGDK의 wire가 큼).
+     - __``List<struct>``/``Dictionary<int,struct>``는 MemoryPack보다 10배 이상 느립니다.__ struct 하나는 4 ns인데 컬렉션 원소는 원소당 약 65 ns(.NET 10)~190 ns(.NET 8)로, 컬렉션 원소에 생성기 serializer가 쓰이지 않는 것으로 보입니다. 다음 개선 대상입니다.
+     - 대용량 byte[]·List<byte>와 큰 기본형 배열은 두 라이브러리가 같은 수준입니다(메모리 복사 한계).
+
+   * C++ (r12162)
+
+     | 케이스 | ser | de |
+     |---|---:|---:|
+     | int32 | 0.73 ns | 0.64 ns |
+     | struct x10 (ENABLE_STRUCT_SERIALIZABLE) | 1.7 ns | 4.6 ns |
+     | 복합 struct (string, vector, map 포함) | 46.6 ns | 170.2 ns |
+     | std::string 1024 | 8.6 ns | 40.1 ns |
+     | std::u16string 1024 | 15.6 ns | 48.2 ns |
+     | vector<int32> 1000 | 39.4 ns | 62.3 ns |
+     | map<string,string> 1000 | 6.8 µs | 78.1 µs |
+     | vector<struct x10> 1000 | 1.6 µs | 2.3 µs |
+     | vector<uint8> 1MB | 18.3 µs | 225.1 µs |
+     | 메시지 1개 (164바이트) | 13.4 ns | 95.2 ns |
+
+     - 역직렬화는 메모리 할당이 대부분입니다. ``std::string_view``로 추출하면 길이와 상관없이 1.8 ns입니다.
+
+   측정 재현 방법과 전체 케이스는 ``C#/unit_test/unit_test.benchmark/ReadMe.md``, ``C++/unit_test/unit_test.benchmark.google/ReadMe.md``를 참조하세요.
+
 ## CGDK 3.22 (2024.3.22)
    #### (C++)
    * buffer를 std::move했을 때 data_와 size_값을 nullptr와 0으로 reset 되도록 수정.
