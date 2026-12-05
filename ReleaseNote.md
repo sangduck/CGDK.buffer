@@ -1,5 +1,5 @@
 ## CGDK 3.23 (2026.12.1)
-   3.22 이후 변경(SVN r11653 ~ r12162)을 정리했습니다.
+   3.22 이후 변경(SVN r11653 이후)을 정리했습니다.
 
    #### (C++)
    * 버그 수정
@@ -11,6 +11,11 @@
      - ``char16_t``/``char32_t`` 문자열 trait 누락 수정, null 문자열 포인터는 int32(-1)로 직렬화.
      - ``front<std::basic_string<T>>()``가 중간 NUL 뒤 내용을 잃던 문제, vector 계열의 비정상 음수 개수 수정.
      - 경계 검사의 음수·부호 비교 수정(``operator-``/``operator+`` 등의 ``_CGD_BUFFER_BOUND_CHECK``).
+     - ``ENABLE_STRUCT_SERIALIZABLE`` struct의 멤버 위치를 struct 전체 정렬이 아니라 멤버 자신의 ``alignof``로 계산(예: ``{uint8; uint16; uint64}``의 잘못된 위치 수정).
+     - ``#pragma pack``/``alignas`` 멤버처럼 멤버별 위치를 계산할 수 없는 struct는 잘못된 값을 쓰는 대신 컴파일 오류(``static_assert``)로 막습니다.
+     - ``extract<T&>()``/``front<T&>()``/``front_to<T&>()``/``subtract<T>()``(버퍼 바이트를 참조로 반환)는 wire와 메모리 표현이 같은 타입만 허용합니다. 패딩이 있는 ``{uint8; uint32}`` 같은 struct는 값으로(``extract<T>()``) 읽어야 합니다.
+   * 기능 추가
+     - C++23 ``std::flat_map``/``flat_multimap``/``flat_set``/``flat_multiset`` 직렬화 지원(``std::map``/``std::set``과 같은 wire 형식).
    * 이식성
      - Linux(g++) 빌드 오류 수정(``is_source_unique``, 멤버 템플릿 호출의 ``template`` 키워드).
      - Unreal 빌드에서 ``shared_buffer``가 ``TSharedPtr<Imemory>``를 사용(``_UNREAL``). 기존 ``_CGDK``/standalone 경로는 변경 없음.
@@ -19,7 +24,7 @@
      - 고정 크기 원소 컨테이너(vector/array/list/deque/set)는 범위 검사 1회. memcpy 가능한 vector 역직렬화는 ``assign()``, map은 ``emplace_hint``.
      - ``extract_text``는 ``memchr``/``char_traits::find``, ``append_text_hex``는 SSE2/AVX2(``CGDK_BUFFER_NO_SIMD``로 끔), ``append_text``의 숫자는 ``std::to_chars``.
    * 테스트
-     - 기능 테스트 458개(GCC 15 / MSVC), 줄 커버리지 97.5%(gcov). C#과의 양방향 교차 검증 fixture 추가.
+     - 기능 테스트 491개(MSVC Debug/Release, struct 레이아웃·flat 컨테이너 테스트 포함), 줄 커버리지 97.5%(gcov, 458개 기준). C#과의 양방향 교차 검증 fixture 추가.
      - Google Benchmark 벤치마크 197개 추가(``unit_test/unit_test.benchmark.google``). Google Benchmark가 없으면 이 대상만 건너뛰고, ``-DCGDK_BUFFER_FETCH_GOOGLE_BENCHMARK=ON``이면 FetchContent로 받습니다.
 
    #### (C#)

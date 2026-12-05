@@ -114,9 +114,9 @@ public:
 			template <class T>
 	constexpr void				extract_to(T& _dest) requires(!std::is_reference_v<T>)					{ serializer_extract<self_t, std::remove_const_t<T>>::_do_extract(_dest, *this);}
 			template <class T>
-	constexpr T					extract() requires(std::is_reference_v<T>)								{ return _extract_general<std::remove_reference_t<std::remove_const_t<T>>>();}
+	constexpr T					extract() requires(std::is_reference_v<T>)								{ _CGDK_STATIC_ASSERT_REFERENCE_EXTRACT(T); return _extract_general<std::remove_reference_t<std::remove_const_t<T>>>();}
 			template <class T>
-	constexpr void				extract(T& _dest) requires(std::is_reference_v<T>)						{ _extract_general<std::remove_reference_t<std::remove_const_t<T>>>(_dest);}
+	constexpr void				extract(T& _dest) requires(std::is_reference_v<T>)						{ _CGDK_STATIC_ASSERT_REFERENCE_EXTRACT(T); _extract_general<std::remove_reference_t<std::remove_const_t<T>>>(_dest);}
 			template <class T>
 	constexpr auto				extract_string(T* _string, size_type _length_in_words=(size_type(-1))) { return _extract_string_copy(_string, _length_in_words);}
 			template<class... T>
@@ -134,7 +134,7 @@ public:
 	constexpr std::basic_string_view<T>	extract_text(CGDK::size _length) requires(is_string_type<T>::value)		{ return _extract_text<T>(_length.amount);}
 
 			template <class T>
-	constexpr auto&				subtract()								{ return this->_subtract_general<T>();}
+	constexpr auto&				subtract()								{ _CGDK_STATIC_ASSERT_REFERENCE_EXTRACT(T); return this->_subtract_general<T>();}
 	constexpr auto				subtract(size_type _length)				{ return this->_subtract_bytes(_length);}
 
 	// 5) front
@@ -142,19 +142,19 @@ public:
 			template <class T>
 	constexpr peek_tr<T>		front(int64_t _offset = 0) const requires(!std::is_reference_v<T>)		{ return this->_front<T>(_offset);}
 			template <class T>
-	constexpr T				front(int64_t _offset = 0) const requires(std::is_reference_v<T>)		{ return this->_front_general<std::remove_reference_t<std::remove_const_t<T>>>(_offset);}
+	constexpr T				front(int64_t _offset = 0) const requires(std::is_reference_v<T>)		{ _CGDK_STATIC_ASSERT_REFERENCE_EXTRACT(T); return this->_front_general<std::remove_reference_t<std::remove_const_t<T>>>(_offset);}
 			template <class T>
 	constexpr void			front_to(T& _dest, int64_t _offset = 0) const requires(!std::is_reference_v<T>) { this->_front<T>(_dest, _offset);}
 			template <class T>
-	constexpr void			front_to(T& _dest, int64_t _offset = 0) const requires(std::is_reference_v<T>) { this->_front_general<std::remove_reference_t<std::remove_const_t<T>>>(_dest, _offset);}
+	constexpr void			front_to(T& _dest, int64_t _offset = 0) const requires(std::is_reference_v<T>) { _CGDK_STATIC_ASSERT_REFERENCE_EXTRACT(T); this->_front_general<std::remove_reference_t<std::remove_const_t<T>>>(_dest, _offset);}
 			template <class T>
 	constexpr peek_tr<T>		front(offset& _pos) const requires(!std::is_reference_v<T>)				{ return this->_front<T>(_pos.amount);}
 			template <class T>
-	constexpr T				front(offset& _pos) const requires(std::is_reference_v<T>)				{ return this->_front_general<std::remove_reference_t<std::remove_const_t<T>>>(_pos.amount);}
+	constexpr T				front(offset& _pos) const requires(std::is_reference_v<T>)				{ _CGDK_STATIC_ASSERT_REFERENCE_EXTRACT(T); return this->_front_general<std::remove_reference_t<std::remove_const_t<T>>>(_pos.amount);}
 			template <class T>
 	constexpr void			front_to(T& _dest, offset& _pos) const requires(!std::is_reference_v<T>)	{ this->_front<T>(_dest, _pos.amount);}
 			template <class T>
-	constexpr void			front_to(T& _dest, offset& _pos) const requires(std::is_reference_v<T>)	{ this->_front_general<std::remove_reference_t<std::remove_const_t<T>>>(_dest, _pos.amount);}
+	constexpr void			front_to(T& _dest, offset& _pos) const requires(std::is_reference_v<T>)	{ _CGDK_STATIC_ASSERT_REFERENCE_EXTRACT(T); this->_front_general<std::remove_reference_t<std::remove_const_t<T>>>(_dest, _pos.amount);}
 			template <class T = char>
 	constexpr std::basic_string_view<T>	front_text(T _terminal = 0, int64_t _offset = 0) const requires(is_string_type<T>::value) { return this->template _front_text<T>(_terminal, _offset);}
 			template <class T = char>
@@ -957,6 +957,14 @@ public:
 			template<class T>
 	constexpr void				_front_container_associative(T& _dest, int64_t& _offset) const
 			{
+				if constexpr (is_flat_map_v<T>)
+				{
+					self_t temp = *this + CGDK::offset(_offset);
+					temp._extract_flat_map(_dest);
+					_offset = temp.data() - this->data_;
+					return;
+				}
+
 				auto offset = _offset;
 
 				_dest.clear();
@@ -1042,6 +1050,12 @@ public:
 			template<class T>
 	constexpr void				_extract_container_associative(T& _dest)
 			{
+				if constexpr (is_flat_map_v<T>)
+				{
+					this->_extract_flat_map(_dest);
+					return;
+				}
+
 				_dest.clear();
 
 				auto size_data = this->_extract_count();
@@ -1128,6 +1142,12 @@ public:
 			template <class T>
 	constexpr void				_extract_set(T& _dest)
 			{
+				if constexpr (is_flat_set_v<T>)
+				{
+					this->_extract_flat_set(_dest);
+					return;
+				}
+
 				_dest.clear();
 
 				auto size_data = this->_extract_count();
@@ -1444,6 +1464,14 @@ public:
 			template <class T>
 	constexpr void					_front_set(T& _dest, int64_t& _offset) const
 			{
+				if constexpr (is_flat_set_v<T>)
+				{
+					self_t temp = *this + CGDK::offset(_offset);
+					temp._extract_flat_set(_dest);
+					_offset = temp.data() - this->data_;
+					return;
+				}
+
 				auto offset = _offset;
 
 				_dest.clear();
@@ -1803,6 +1831,213 @@ public:
 				_offset += static_cast<int64_t>(sizeof(COUNT_T));
 
 				return count;
+			}
+			// - C++23 flat containers (flat_map, flat_multimap, flat_set, flat_multiset)
+			//   1) the elements are read into the underlying containers (reserved after the count check)
+			//   2) adopted as they are with std::sorted_unique/std::sorted_equivalent if they are in order
+			//      (the order std::map/std::set write them)
+			//   3) otherwise inserted one by one with the same result as std::map/std::set
+			//      (map : the last value of a duplicated key wins, set : the first one is kept, multi : the order is kept)
+			template <class E>
+	static constexpr std::size_t	_get_wire_size_min() noexcept { if constexpr (is_fixed_wire_v<E>) return (fixed_wire_size_v<E> != 0) ? fixed_wire_size_v<E> : 1; else return 1; }
+
+			template <class C>
+	static constexpr void		_reserve_if_possible(C& _container, std::size_t _count)
+			{
+				if constexpr (requires { _container.reserve(_count); })
+					_container.reserve(_count);
+			}
+			template <class T, class C>
+	static constexpr bool		_is_flat_sorted(const C& _keys, const typename T::key_compare& _comp, bool _multi)
+			{
+				const std::size_t count = _keys.size();
+
+				for (std::size_t i = 1; i < count; ++i)
+				{
+					if (_multi ? _comp(_keys[i], _keys[i - 1]) : !_comp(_keys[i - 1], _keys[i]))
+						return false;
+				}
+
+				return true;
+			}
+
+			template <class T>
+	constexpr void				_extract_flat_map(T& _dest)
+			{
+				using K = typename T::key_type;
+				using V = typename T::mapped_type;
+
+				_dest.clear();
+
+				auto size_data = this->_extract_count();
+
+				if (size_data <= 0)	// - (-1 : null, other negative counts : empty as std::map)
+					return;
+
+				constexpr std::size_t size_element_min = _get_wire_size_min<K>() + _get_wire_size_min<V>();
+
+				if (static_cast<size_type>(size_data) > this->size_ / size_element_min)
+					throw std::length_error("container count is too large!! [0]");
+
+				typename T::key_container_type keys;
+				typename T::mapped_container_type values;
+				_reserve_if_possible(keys, static_cast<std::size_t>(size_data));
+				_reserve_if_possible(values, static_cast<std::size_t>(size_data));
+
+				bool read = false;
+
+				// - fixed size key and value : one bound check
+				if constexpr (is_fixed_wire_v<K> && is_fixed_wire_v<V>)
+				{
+					constexpr std::size_t size_element = fixed_wire_size_v<K> + fixed_wire_size_v<V>;
+
+					_CGD_BUFFER_BOUND_CHECK(static_cast<size_type>(size_data) <= this->size_ / size_element);
+
+					const char* pos = reinterpret_cast<const char*>(this->data_);
+
+					read = true;
+
+					for (COUNT_T i = 0; i < size_data; ++i)
+					{
+						K key{};
+						V value{};
+
+						if (!_read_fixed_wire<K>(key, pos) || !_read_fixed_wire<V>(value, pos))
+						{
+							read = false;
+							keys.clear();
+							values.clear();
+							break;
+						}
+
+						keys.push_back(std::move(key));
+						values.push_back(std::move(value));
+					}
+
+					if (read)
+					{
+						const auto size_bytes = static_cast<size_type>(size_data) * size_element;
+						this->data_ += size_bytes;
+						this->size_ -= size_bytes;
+					}
+				}
+
+				if (!read)
+				{
+					for (COUNT_T i = 0; i < size_data; ++i)
+					{
+						keys.push_back(serializer_extract<self_t, K>::_do_extract(*this));
+
+						V value{};
+						serializer_extract<self_t, V>::_do_extract(value, *this);
+						values.push_back(std::move(value));
+					}
+				}
+
+				const auto comp = _dest.key_comp();
+
+			#if defined(__cpp_lib_flat_map)
+				if (_is_flat_sorted<T>(keys, comp, is_flat_map_tag<T>::multi))
+				{
+					if constexpr (is_flat_map_tag<T>::multi)
+						_dest = T(std::sorted_equivalent, std::move(keys), std::move(values), comp);
+					else
+						_dest = T(std::sorted_unique, std::move(keys), std::move(values), comp);
+
+					return;
+				}
+			#endif
+
+				const std::size_t count = keys.size();
+
+				for (std::size_t i = 0; i < count; ++i)
+				{
+					if constexpr (is_flat_map_tag<T>::multi)
+						_dest.emplace(std::move(keys[i]), std::move(values[i]));
+					else
+						_dest.insert_or_assign(std::move(keys[i]), std::move(values[i]));
+				}
+			}
+
+			template <class T>
+	constexpr void				_extract_flat_set(T& _dest)
+			{
+				using K = typename T::key_type;
+
+				_dest.clear();
+
+				auto size_data = this->_extract_count();
+
+				if (size_data <= 0)
+					return;
+
+				if (static_cast<size_type>(size_data) > this->size_ / _get_wire_size_min<K>())
+					throw std::length_error("container count is too large!! [0]");
+
+				typename T::container_type keys;
+				_reserve_if_possible(keys, static_cast<std::size_t>(size_data));
+
+				bool read = false;
+
+				if constexpr (is_fixed_wire_v<K>)
+				{
+					constexpr std::size_t size_element = fixed_wire_size_v<K>;
+
+					if constexpr (size_element != 0)
+					{
+						_CGD_BUFFER_BOUND_CHECK(static_cast<size_type>(size_data) <= this->size_ / size_element);
+					}
+
+					const char* pos = reinterpret_cast<const char*>(this->data_);
+
+					read = true;
+
+					for (COUNT_T i = 0; i < size_data; ++i)
+					{
+						K key{};
+
+						if (!_read_fixed_wire<K>(key, pos))
+						{
+							read = false;
+							keys.clear();
+							break;
+						}
+
+						keys.push_back(std::move(key));
+					}
+
+					if (read)
+					{
+						const auto size_bytes = static_cast<size_type>(size_data) * size_element;
+						this->data_ += size_bytes;
+						this->size_ -= size_bytes;
+					}
+				}
+
+				if (!read)
+				{
+					for (COUNT_T i = 0; i < size_data; ++i)
+						keys.push_back(serializer_extract<self_t, K>::_do_extract(*this));
+				}
+
+				const auto comp = _dest.key_comp();
+
+			#if defined(__cpp_lib_flat_set)
+				if (_is_flat_sorted<T>(keys, comp, is_flat_set_tag<T>::multi))
+				{
+					if constexpr (is_flat_set_tag<T>::multi)
+						_dest = T(std::sorted_equivalent, std::move(keys), comp);
+					else
+						_dest = T(std::sorted_unique, std::move(keys), comp);
+
+					return;
+				}
+			#endif
+
+				const std::size_t count = keys.size();
+
+				for (std::size_t i = 0; i < count; ++i)
+					_dest.emplace(std::move(keys[i]));
 			}
 			// - reads the count of a container and moves the front (same as '_extract<COUNT_T>()' by value)
 	constexpr COUNT_T			_extract_count()

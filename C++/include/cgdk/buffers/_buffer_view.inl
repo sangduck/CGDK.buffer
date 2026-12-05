@@ -88,6 +88,8 @@ public:	using type = T;
 
 		static_assert(std::is_default_constructible<T>::value, "'struct_serializable' class must have default constructor (remove constructor)");
 
+		_CGDK_STATIC_ASSERT_STRUCT_LAYOUT(T);
+
 		if constexpr (is_fixed_wire_v<T>)
 		{
 			T dest{};
@@ -107,6 +109,8 @@ public:	using type = T;
 		static_assert(!std::is_polymorphic<T>::value, "'struct_serializable' class must not be polymorphic (no virtual function)");
 
 		static_assert(std::is_default_constructible<T>::value, "'struct_serializable' class must have default constructor (remove constructor)");
+
+		_CGDK_STATIC_ASSERT_STRUCT_LAYOUT(T);
 
 		if constexpr (is_fixed_wire_v<T> && std::is_same_v<D, T>)
 		{
@@ -185,6 +189,8 @@ public:	using type = T;
 
 		static_assert(std::is_default_constructible<T>::value, "T must be default constructable");
 
+		_CGDK_STATIC_ASSERT_STRUCT_LAYOUT(T);
+
 		static_assert(!std::is_base_of_v<Ibuffer_serializable, T>, "'Ibuffer_serializable' attribute is priorier than 'struct_serializable' attribute");
 
 		static_assert(is_struct_serializable_v<T>, "T must derive 'is_struct_serializable' class");
@@ -206,6 +212,8 @@ public:	using type = T;
 	{
 
 		static_assert(std::is_default_constructible<T>::value, "T must be default constructable");
+
+		_CGDK_STATIC_ASSERT_STRUCT_LAYOUT(T);
 
 		static_assert(!std::is_base_of_v<Ibuffer_serializable, T>, "'Ibuffer_serializable' attribute is priorier than 'struct_serializable' attribute");
 
@@ -230,6 +238,8 @@ public:
 	{
 
 		static_assert(std::is_default_constructible<T>::value, "T must be default constructable");
+
+		_CGDK_STATIC_ASSERT_STRUCT_LAYOUT(T);
 
 		static_assert(!std::is_base_of_v<Ibuffer_serializable, T>, "'Ibuffer_serializable' attribute is priorier than 'struct_serializable' attribute");
 

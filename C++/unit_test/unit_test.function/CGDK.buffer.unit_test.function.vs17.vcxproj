@@ -81,6 +81,8 @@
     <ClCompile Include="test_coverage_extra.cpp" />
     <ClCompile Include="test_review.cpp" />
     <ClCompile Include="test_perf_r12160.cpp" />
+    <ClCompile Include="test_flat_containers.cpp" />
+    <ClCompile Include="test_struct_layout.cpp" />
     <ClCompile Include="test_header_buffer.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="test_header_shared_buffer.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
   </ItemGroup>

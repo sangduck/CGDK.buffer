@@ -276,4 +276,46 @@ namespace CGDK
 			do_not_optimize(buf_temp);
 		}
 	}
+
+#if defined(__cpp_lib_flat_map)
+	// - extract of 1000 entries : std::map vs std::flat_map (the same bytes)
+	template <class T, class S>
+	static void benchmark_extract_map(const S& _source)
+	{
+		static char buf_array[65536];
+
+		CGDK::buffer buf_create{ buf_array };
+		buf_create.append(_source);
+
+		for (int i = 0; i < _TEST_COUNT / 1000; ++i)
+		{
+			CGDK::buffer_view buf_temp = buf_create;
+
+			do_not_optimize(buf_array);
+
+			auto dest = buf_temp.extract<T>();
+
+			do_not_optimize(dest);
+		}
+	}
+	static std::map<std::string, int> make_map_string_1000()
+	{
+		std::map<std::string, int> m;
+		for (int i = 0; i < 1000; ++i)
+			m.emplace("key_" + std::to_string(i * 7919 % 100000), i);
+		return m;
+	}
+	static std::map<int, int> make_map_int_1000()
+	{
+		std::map<int, int> m;
+		for (int i = 0; i < 1000; ++i)
+			m.emplace(i * 7919, i);
+		return m;
+	}
+
+	TEST(CGDK_buffer_benchmakr_basic, cb_benchmark_11_extract_map_string_1000) { benchmark_extract_map<std::map<std::string, int>>(make_map_string_1000()); }
+	TEST(CGDK_buffer_benchmakr_basic, cb_benchmark_11_extract_flat_map_string_1000) { benchmark_extract_map<std::flat_map<std::string, int>>(make_map_string_1000()); }
+	TEST(CGDK_buffer_benchmakr_basic, cb_benchmark_11_extract_map_int_1000) { benchmark_extract_map<std::map<int, int>>(make_map_int_1000()); }
+	TEST(CGDK_buffer_benchmakr_basic, cb_benchmark_11_extract_flat_map_int_1000) { benchmark_extract_map<std::flat_map<int, int>>(make_map_int_1000()); }
+#endif
 }

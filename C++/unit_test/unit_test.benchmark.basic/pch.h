@@ -11,6 +11,9 @@
 #include <unordered_set>
 #include <string>
 #include <cgdk/shared_buffer>
+#if defined(__cpp_lib_flat_map)
+	#include <flat_map>
+#endif
 
 #include "definitions.h"
 

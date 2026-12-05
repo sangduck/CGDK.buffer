@@ -45,6 +45,13 @@
 		#include <charconv>
 	#endif
 #endif
+// - C++23 flat containers (std::flat_map, std::flat_multimap, std::flat_set, std::flat_multiset)
+#if defined(__cpp_lib_flat_map)
+	#include <flat_map>
+#endif
+#if defined(__cpp_lib_flat_set)
+	#include <flat_set>
+#endif
 #include <array>
 #include <cmath>
 
@@ -562,6 +569,34 @@ template <class T>
 	return value;
 }
 
+// 9-0-1) iterator over T elements at a (possibly misaligned) address. reads each element with memcpy.
+template <class T>
+struct _unaligned_iterator
+{
+	using iterator_category = std::random_access_iterator_tag;
+	using value_type = T;
+	using difference_type = std::ptrdiff_t;
+	using pointer = void;
+	using reference = T;
+
+	const char* pos = nullptr;
+
+	[[nodiscard]] T						operator*() const noexcept { return _read_unaligned<T>(pos); }
+	[[nodiscard]] T						operator[](difference_type _n) const noexcept { return _read_unaligned<T>(pos + _n * static_cast<difference_type>(sizeof(T))); }
+	_unaligned_iterator&				operator++() noexcept { pos += sizeof(T); return *this; }
+	_unaligned_iterator					operator++(int) noexcept { auto temp = *this; pos += sizeof(T); return temp; }
+	_unaligned_iterator&				operator--() noexcept { pos -= sizeof(T); return *this; }
+	_unaligned_iterator					operator--(int) noexcept { auto temp = *this; pos -= sizeof(T); return temp; }
+	_unaligned_iterator&				operator+=(difference_type _n) noexcept { pos += _n * static_cast<difference_type>(sizeof(T)); return *this; }
+	_unaligned_iterator&				operator-=(difference_type _n) noexcept { pos -= _n * static_cast<difference_type>(sizeof(T)); return *this; }
+	[[nodiscard]] _unaligned_iterator	operator+(difference_type _n) const noexcept { return _unaligned_iterator{ pos + _n * static_cast<difference_type>(sizeof(T)) }; }
+	[[nodiscard]] _unaligned_iterator	operator-(difference_type _n) const noexcept { return _unaligned_iterator{ pos - _n * static_cast<difference_type>(sizeof(T)) }; }
+	[[nodiscard]] friend _unaligned_iterator operator+(difference_type _n, const _unaligned_iterator& _i) noexcept { return _i + _n; }
+	[[nodiscard]] difference_type		operator-(const _unaligned_iterator& _rhs) const noexcept { return (pos - _rhs.pos) / static_cast<difference_type>(sizeof(T)); }
+	[[nodiscard]] bool					operator==(const _unaligned_iterator& _rhs) const noexcept { return pos == _rhs.pos; }
+	[[nodiscard]] auto					operator<=>(const _unaligned_iterator& _rhs) const noexcept { return pos <=> _rhs.pos; }
+};
+
 // 9-1) container helpers for deserialization
 //    - copies '_count' memcpy-able elements into the container.
 //      assign(first, last) copies with memmove directly. resize()+memcpy value-initializes(zero-fills) every element first.
@@ -583,10 +618,21 @@ inline void _assign_memcopyable(T& _dest, const void* _src, std::size_t _count)
 		}
 	}
 
-	_dest.resize(_count);
+	// - misaligned : assign() from an iterator reading each element with memcpy
+	//   (no zero-fill of resize(). the library copies the elements once)
+	if constexpr (requires (_unaligned_iterator<V> _p) { _dest.assign(_p, _p); })
+	{
+		const auto* p = static_cast<const char*>(_src);
+		_dest.assign(_unaligned_iterator<V>{ p }, _unaligned_iterator<V>{ p + _count * sizeof(V) });
+		return;
+	}
+	else
+	{
+		_dest.resize(_count);
 
-	if (_count != 0)
-		memcpy(static_cast<void*>(&_dest.front()), _src, _count * sizeof(V));
+		if (_count != 0)
+			memcpy(static_cast<void*>(&_dest.front()), _src, _count * sizeof(V));
+	}
 }
 
 // 10) ...
@@ -660,6 +706,25 @@ template<class T> struct is_linear_own_ptr_container_with_reserve<T, std::void_t
 template<class T> struct is_set_container_tag : public std::false_type {};
 template<class A, class B, class C>	struct is_set_container_tag<std::set<A, B, C>> : public std::true_type {};
 template<class A, class B, class C>	struct is_set_container_tag<std::multiset<A, B, C>> : public std::true_type {};
+#if defined(__cpp_lib_flat_set)
+template<class A, class B, class C>	struct is_set_container_tag<std::flat_set<A, B, C>> : public std::true_type {};
+template<class A, class B, class C>	struct is_set_container_tag<std::flat_multiset<A, B, C>> : public std::true_type {};
+#endif
+
+// C++23 flat containers : the same wire format as std::map/std::multimap/std::set/std::multiset
+//   - 'multi' : equivalent keys are allowed (flat_multimap, flat_multiset)
+template<class T> struct is_flat_map_tag : public std::false_type { static constexpr bool multi = false; };
+template<class T> struct is_flat_set_tag : public std::false_type { static constexpr bool multi = false; };
+#if defined(__cpp_lib_flat_map)
+template<class A, class B, class C, class D, class E>	struct is_flat_map_tag<std::flat_map<A, B, C, D, E>> : public std::true_type { static constexpr bool multi = false; };
+template<class A, class B, class C, class D, class E>	struct is_flat_map_tag<std::flat_multimap<A, B, C, D, E>> : public std::true_type { static constexpr bool multi = true; };
+#endif
+#if defined(__cpp_lib_flat_set)
+template<class A, class B, class C>	struct is_flat_set_tag<std::flat_set<A, B, C>> : public std::true_type { static constexpr bool multi = false; };
+template<class A, class B, class C>	struct is_flat_set_tag<std::flat_multiset<A, B, C>> : public std::true_type { static constexpr bool multi = true; };
+#endif
+template<class T> constexpr bool is_flat_map_v = is_flat_map_tag<std::remove_cvref_t<T>>::value;
+template<class T> constexpr bool is_flat_set_v = is_flat_set_tag<std::remove_cvref_t<T>>::value;
 
 template<class T, class ENABLE = void> struct is_set_container : public std::false_type {};
 template<class T> struct is_set_container<T, std::void_t<typename container_value_type<T>::type>>
@@ -2491,6 +2556,48 @@ namespace reflection
 }
 
 //-----------------------------------------------------------------------------
+//   struct serializable : member layout
+//
+//  - the members are found by aggregate initialization (member types only, no offsets),
+//    so the offset of each member is computed from its type : aligned to alignof(member type)
+//  - '#pragma pack', '__attribute__((packed))', 'alignas' on a member or a base class with a
+//    reused tail padding make the real offsets differ from the computed ones.
+//    is_struct_natural_layout_v<T> is false then (the computed size/alignment differs from sizeof/alignof)
+//    and struct serialization of T is a compile error (static_assert) instead of reading wrong addresses.
+//-----------------------------------------------------------------------------
+template <class T, class... A>
+[[nodiscard]] constexpr bool _is_struct_natural_layout(std::type_identity<_type_list<A...>>) noexcept
+{
+	if constexpr (sizeof...(A) == 0)
+	{
+		return true;
+	}
+	else
+	{
+		std::size_t offset = 0;
+		std::size_t align = 1;
+
+		((offset = align_offset_member<A>(offset) + sizeof(A), align = (alignof(A) > align) ? alignof(A) : align), ...);
+
+		offset = (offset + (align - 1)) & ~(align - 1);
+
+		return offset == sizeof(T) && align == alignof(T);
+	}
+}
+template <class T>
+[[nodiscard]] constexpr bool _get_struct_natural_layout() noexcept
+{
+	if constexpr (is_struct_serializable_v<T> && std::is_aggregate_v<T>)
+		return _is_struct_natural_layout<T>(reflection::member_types_t<T>{});
+	else
+		return true;
+}
+template <class T> constexpr bool is_struct_natural_layout_v = _get_struct_natural_layout<std::remove_cvref_t<T>>();
+
+#define _CGDK_STATIC_ASSERT_STRUCT_LAYOUT(T) \
+	static_assert(is_struct_natural_layout_v<T>, "'struct_serializable' class has a member layout that can't be serialized member by member ('#pragma pack', packed attribute or 'alignas' on a member). remove it or use DEFINE_BUFFER_SERIALIZE(...)")
+
+//-----------------------------------------------------------------------------
 //   fixed_wire_info<T>
 //
 //  - the serialized size of T doesn't depend on the value of T ('fixed')
@@ -2566,7 +2673,7 @@ template <class T>
 	}
 	else if constexpr (is_struct_serializable_v<T>)
 	{
-		if constexpr (std::is_default_constructible_v<T> && !std::is_polymorphic_v<T> && std::is_aggregate_v<T>)
+		if constexpr (std::is_default_constructible_v<T> && !std::is_polymorphic_v<T> && std::is_aggregate_v<T> && is_struct_natural_layout_v<T>)
 		{
 			auto result = _get_fixed_wire_info_members<T>(reflection::member_types_t<T>{});
 
@@ -2607,6 +2714,14 @@ template <class T>
 template <class T> constexpr _fixed_wire_info fixed_wire_info_v = _get_fixed_wire_info<std::remove_cv_t<T>>();
 template <class T> constexpr bool is_fixed_wire_v = fixed_wire_info_v<T>.fixed;
 template <class T> constexpr std::size_t fixed_wire_size_v = fixed_wire_info_v<T>.size;
+
+// - extract<T&>(), front<T&>(), front_to<T&>(), subtract<T>() : a reference to the bytes in the buffer
+//   only for T whose serialized bytes are its object representation (memcpy-able types, 'flat' struct serializable)
+//   ex) struct { ENABLE_STRUCT_SERIALIZABLE uint8_t a; uint32_t b; } : 5 bytes in the buffer, sizeof is 8 -> use extract<T>()
+template <class T> constexpr bool is_reference_extractable_v = fixed_wire_info_v<std::remove_cvref_t<T>>.flat || std::is_same_v<std::remove_cvref_t<T>, bool>;
+
+#define _CGDK_STATIC_ASSERT_REFERENCE_EXTRACT(T) \
+	static_assert(is_reference_extractable_v<T>, "extract<T&>()/front<T&>() returns a reference to the bytes in the buffer. the serialized bytes of T are not its object representation (padding, bool, COUNT...). use extract<T>()/front<T>() (by value)")
 
 // - writes T (fixed) to _dest. returns the end of the written bytes. (no bound check)
 template <class T> inline char* _write_fixed_wire(char* _dest, const T& _source) noexcept;

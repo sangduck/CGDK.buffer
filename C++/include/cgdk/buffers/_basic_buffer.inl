@@ -179,6 +179,8 @@ public:
 	{
 		static_assert(std::is_default_constructible<T>::value, "T must be default constructable");
 
+		_CGDK_STATIC_ASSERT_STRUCT_LAYOUT(T);
+
 		static_assert(!std::is_base_of_v<Ibuffer_serializable, T>, "'Ibuffer_serializable' attribute is priorier than 'struct_serializable' attribute");
 
 		static_assert(is_struct_serializable_v<T>, "T must have 'struct_serializable'");
@@ -206,6 +208,8 @@ public:
 	constexpr static void _do_append(D& _dest, S& _s, const T& _data)
 	{
 		static_assert(std::is_default_constructible<T>::value, "T must be default constructable");
+
+		_CGDK_STATIC_ASSERT_STRUCT_LAYOUT(T);
 
 		static_assert(!std::is_base_of_v<Ibuffer_serializable, T>, "'Ibuffer_serializable' attribute is priorier than 'struct_serializable' attribute");
 
